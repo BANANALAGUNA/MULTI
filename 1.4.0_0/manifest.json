@@ -1,0 +1,41 @@
+{
+   "action": {
+      "default_icon": {
+         "128": "assets/icons/icon-128.png",
+         "16": "assets/icons/icon-16.png",
+         "32": "assets/icons/icon-32.png",
+         "48": "assets/icons/icon-48.png"
+      },
+      "default_popup": "popup/index.html",
+      "default_title": "Session Switcher"
+   },
+   "background": {
+      "service_worker": "background/index.js"
+   },
+   "browser_specific_settings": {
+      "gecko": {
+         "id": "session-switcher@fanesp.online",
+         "strict_min_version": "109.0"
+      }
+   },
+   "description": "A Chrome extension for switching between sessions",
+   "host_permissions": [ "<all_urls>" ],
+   "icons": {
+      "128": "assets/icons/icon-128.png",
+      "16": "assets/icons/icon-16.png",
+      "32": "assets/icons/icon-32.png",
+      "48": "assets/icons/icon-48.png"
+   },
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApFmyRjiqMevOapUhQVupul/M4iZhFc5/o59pYs9izFnZRpSzopaeOzpqv75YGqA6GV0jOuUgHguHC2tPcxW+psL3PJrv64qVV5WsKF1Fzyus1tymS6hDqgfjtBaVVMxedLzulwYGxBvHyou2kx1a5pthnMJu6l6iVWVJMxYOR616z0Ffh/MGVceeqRdtRmAH7gocw1FSaitUnkDfNU9cvliyOi3mxeSK+jaEhhFQiwJoW4WDgYWJnFWq0TPBDxwF7uS+HIOWILO+foCIkcewVd1lbhQleodE/qcfK/cQyoi3bWkioq+MljEEwYPeO7T836ob288X95hsHKrzz+IF3QIDAQAB",
+   "manifest_version": 3,
+   "name": "Session Switcher",
+   "oauth2": {
+      "client_id": "1039738091100-35ug81l72os4apkge6l2ljqvjaiu10kp.apps.googleusercontent.com",
+      "scopes": [
+         "https://www.googleapis.com/auth/drive.file"
+      ]
+   },
+   "permissions": [ "storage", "tabs", "cookies", "activeTab", "scripting", "identity" ],
+   "update_url": "https://clients2.google.com/service/update2/crx",
+   "version": "1.4.0"
+}
