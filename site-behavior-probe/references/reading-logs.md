@@ -1,39 +1,31 @@
-# Как читать лог зонда
+# Reading probe logs
 
-## Структура файла
+## Structure
 
-```
-{ tool, version,
-  meta:     { url (секреты скрыты), title, ua, viewport, dpr, recordedAtISO, durationMs, modules, rootSelector },
-  summary:  { eventCount, dropped, counts{"модуль:вид":число}, suppressedPerKey{}, requestAnimationFrameTopSites[] },
-  snapshots:[ { t, label, frameworks[], animationsNow[], keyframes[], listenersKnown, element? } ],
-  events:   [ { t, m (модуль), k (вид), ...поля } ] }
-```
+Each frame exports its own JSON:
+- meta.frame: isTopFrame, sanitized URL, origin, frame name and parent-accessibility flag.
+- meta.modules: modules enabled in that frame.
+- snapshots[].iframes: iframe URL/title/name, bounds and same-origin accessibility as seen by that frame.
+- snapshots[].shadowRoots: known roots created after probe injection, with host and open/closed mode.
+- events[]: time-ordered module records. Request payload entries use m: "network", k: "request:body".
 
-`t` — миллисекунды от нажатия «Старт». Сортировка по `t` даёт временную шкалу.
+t is milliseconds from Start within that frame. Logs from separate frames have separate timing origins.
 
-## Порядок разбора
+## Analysis order
 
-1. **Начни с `summary`.** Какие модули дали события, нет ли `dropped` (потеряно из-за потолка) и больших `suppressedPerKey` (шумные места: это сами по себе находка, например покадровая анимация через `style`).
-2. **`meta.modules`.** Проверь, что нужный модуль был включён. Если нужного события нет, а модуль был выключен, это не доказательство отсутствия.
-3. **Построй шкалу вокруг действия пользователя.** Найди в `dispatch`/`listeners` действие (клик, ввод), затем ищи события в окне 0–500 мс после него. Типичная цепочка:
-   `dispatch:click` → (`listeners:add` с этим обработчиком, стек показывает файл и строку) → `network:fetch` → `network:fetch:done` → `dom:childList`/`attr` → `animations:transitionrun/animationstart` → `animations:*end`.
-4. **Определи причину и следствие.** Событие в DOM без предшествующего запроса значит, что изменение локальное (оптимистичный интерфейс или чистая анимация). DOM-изменение после `fetch:done` значит, что данные пришли с сервера.
-5. **Сопоставь с CSS.** Для анимаций сравни `animations:*` (имя, `elapsed`) с `snapshots[].keyframes` и с `element.matchedRules`. Имя анимации даёт правило, правило даёт длительность и кривую (`transition`, `animation` в `computed`).
-6. **Найди, что запускает.** Для анимации: изменение `class`/`style` (`dom:attr`) прямо перед `transitionrun`; для ленивой загрузки: `observers:IntersectionObserver` и смена `src`.
-7. **Определи фреймворк и библиотеки** по `snapshots[].frameworks` и по именам функций в стеках. Имена в минифицированном коде бессмысленны, не строй на них выводов.
+1. Check summary.eventCount, dropped, suppressedPerKey and meta.modules.
+2. Identify the producing frame from meta.frame. Do not assume the top-frame log contains child-frame activity.
+3. Build the action timeline: dispatch → listeners → network → dom / animations.
+4. For request bodies, pair network:fetch or network:xhr with the same request id in network:request:body. State clearly if the body was absent, unsupported, binary, disallowed by origin/method, or not captured because opt-in was off.
+5. For Shadow DOM, pair observers:attachShadow with DOM records carrying scope: "shadow" and rootHost. No such record does not prove that the component has no Shadow DOM: it may have existed before injection.
+6. For iframe chains, compare separate frame logs and use URLs/frame names rather than assuming events share one clock.
+7. For animation, correlate event timing with snapshots[].keyframes and element.matchedRules.
+8. Distinguish proven, likely and unknown. Every factual claim needs a timestamp/event reference.
 
-## Поля, которые полезны
+## Important cautions
 
-- `stack`: 4 верхних кадра вызова, как правило имя файла и строка. Если файл один и тот же для нескольких событий, это один модуль кода.
-- `handler`/`cb`: начало кода функции (до 160 знаков). По нему можно узнать назначение функции, если код не минифицирован.
-- `fetch.url`: путь и параметры (секретные скрыты). Форма параметров (`page=2`, `cursor=...`) показывает тип пагинации.
-- `bodyBytes`/`bytes`: размеры, по ним видно, что уходит на сервер и приходит.
-- `element.listeners`: обработчики на элементе и 5 его предках (делегирование событий видно по предку).
+- Absence of an event is not proof that the behavior did not occur: a module may be disabled, a frame may not match, a ShadowRoot may predate injection, or the page may use canvas/WebGL/native rendering.
+- Request-body redaction is heuristic. Never echo sensitive payload values into the response. Summarize only relevant field names and data shape.
+- Each frame's timestamps begin separately. Do not infer sub-millisecond causal order across logs.
 
-## Как отвечать пользователю
-
-- Пиши выводы по порядку причинности, у каждого вывода дай ссылку на запись («на t=412 мс `fetch` на `/api/comments?page=2`, ответ на t=530 мс, затем `childList` в `ul.comments`»).
-- Разделяй: **доказано логом**, **вероятно** (по косвенным признакам), **неизвестно** (нет данных).
-- Если нужно, предложи второй проход: другой сценарий, другой модуль, `rootSelector`, `autoStart`, снимок элемента.
-- Не пересказывай весь лог. Дай механизм в 5–10 строках и, если пользователь хочет воспроизвести его у себя, короткий пример кода.
+Keep the final explanation focused: describe the mechanism in 5–10 lines, give key timestamps and evidence, and specify the smallest second recording needed when evidence is incomplete.
