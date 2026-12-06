@@ -390,10 +390,10 @@
   patchCtor('WebSocket', (ws, args) => {
     const url = safeUrl(args[0]);
     rec('network', 'ws:open', { url, stack: stk(3) });
-    ORIG_ADD.call(ws, 'message', (e) => rec('network', 'ws:message', { url, bytes: sizeOf(e.data), data: (CONFIG.captureBodies && typeof e.data === 'string') ? trunc(e.data, CONFIG.bodyMax) : undefined }, 'wsm:' + url));
+    ORIG_ADD.call(ws, 'message', (e) => rec('network', 'ws:message', { url, bytes: sizeOf(e.data) }, 'wsm:' + url));
     ORIG_ADD.call(ws, 'close', (e) => rec('network', 'ws:close', { url, code: e.code }));
     const send = ws.send;
-    ws.send = function (d) { rec('network', 'ws:send', { url, bytes: sizeOf(d), data: (CONFIG.captureBodies && typeof d === 'string') ? trunc(d, CONFIG.bodyMax) : undefined }, 'wss:' + url); return send.apply(this, arguments); };
+    ws.send = function (d) { rec('network', 'ws:send', { url, bytes: sizeOf(d) }, 'wss:' + url); return send.apply(this, arguments); };
   });
   patchCtor('EventSource', (es, args) => {
     const url = safeUrl(args[0]);
