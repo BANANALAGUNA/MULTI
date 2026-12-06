@@ -1,43 +1,51 @@
 ---
 name: site-behavior-probe
-description: "Instead of guessing how a live website works, give the user a ready Tampermonkey probe script with a panel (Start / Stop / Save log), let them run it on the page, then analyse the saved log. Use this whenever the user asks how some mechanism on a site works and the answer depends on what happens in their browser: how comments are loaded or posted, how a CSS or JS animation is triggered, infinite scroll, lazy loading, SPA navigation, drag-and-drop, live updates over WebSocket, what a button click really does, which script changes an element, why something flickers. Also use it for phrases like 'разбери как работает на сайте', 'как устроены комментарии', 'как сделана анимация', 'что происходит при клике', 'сними логику сайта', even if the user does not mention Tampermonkey. Do NOT use it for pages Claude can fully understand from static source it can fetch, for automation (Selenium/Puppeteer), or to bypass logins, paywalls and other access protections."
+description: "Use when understanding a live website requires browser evidence: click behavior, network requests, DOM changes, CSS/JS animation, lazy loading, infinite scroll, SPA navigation, iframe behavior or component internals. Generate a targeted Tampermonkey probe, ask the user to perform one short scenario, then analyze the saved log. Do not use when static source is sufficient, for browser automation, or to bypass access controls."
 ---
 
 # Site behavior probe
 
-Claude не видит живую страницу пользователя и не может её запустить. Поэтому на вопросы «как это работает на сайте» нельзя отвечать догадками. Вместо этого Claude выдаёт готовый userscript-зонд, пользователь запускает его, выполняет действие и присылает лог, а Claude разбирает лог по фактам.
+Do not guess about behavior that depends on the live browser. Generate a focused userscript from assets/probe-template.user.js, let the user run it, and explain only what the log supports.
 
-## Порядок работы
+## Workflow
 
-1. **Сначала дешёвое.** Если сайт публичный и пользователь дал адрес, попробуй прочитать статический код (`web_fetch`): HTML, подключённые CSS и JS. Так часто видны `@keyframes`, имена функций и адреса API. Но поведение «в движении» (что запускается кликом, какие запросы идут, что меняется в DOM) статика не покажет. Если ответ упирается в такое поведение, переходи к зонду, не гадай.
-2. **Выбери модули.** Прочитай `references/recipes.md` (готовые наборы под типичные вопросы) и при необходимости `references/modules.md` (что пишет каждый модуль).
-3. **Собери скрипт из шаблона** `assets/probe-template.user.js`:
-   - скопируй в `/mnt/user-data/outputs/site-probe-<сайт>.user.js`;
-   - замени `@match` на конкретный домен и путь (не `*://*/*`), поправь `@name`;
-   - в блоке `CONFIG` включи нужные модули, при необходимости задай `rootSelector`, `dispatchEvents`;
-   - остальной код не переписывай: шаблон проверен тестами. Если нужен новый тип записи, добавь небольшой модуль по образцу существующих.
-   - проверь синтаксис: `node --check файл.js`;
-   - отдай файл через `present_files`.
-4. **Ответ пользователю** (коротко, по шагам):
-   - как установить: Tampermonkey → «Создать скрипт» → вставить код → сохранить (или открыть `.user.js` файл). В Chrome/Edge должен быть включён переключатель «Allow User Scripts» в настройках расширения;
-   - **точный сценарий** для записи: 4–8 конкретных действий («нажать Старт, прокрутить до комментариев, нажать „Показать ещё“, написать тестовый комментарий, нажать Стоп»). Один сценарий на запись, 30–60 секунд;
-   - как сохранить: «💾 Сохранить», затем приложить файл в чат;
-   - напоминание о приватности: открой JSON и убедись, что там нет личного; не записывай страницы с банком, почтой, закрытыми данными.
-5. **Когда пришёл лог**, разбери его по `references/reading-logs.md`: восстанови цепочку «действие → обработчик → запрос/изменение DOM → стили → анимация», каждый вывод подкрепи записью из лога (время `t`, модуль, цель). Отдели то, что доказано логом, от предположений. Если данных не хватает, скажи, какой модуль или сценарий нужен для второго прохода, и предложи обновлённый скрипт.
+1. **Try static inspection first.** If public source or supplied HTML/CSS/JS can answer the question, inspect it without a probe.
+2. **Choose only relevant modules.** Read references/recipes.md; consult references/modules.md only when module behavior or CONFIG needs clarification.
+3. **Prepare the userscript.**
+   - Copy assets/probe-template.user.js to /mnt/user-data/outputs/site-probe-<site>.user.js.
+   - Set a specific @match for the top-level site. Do not use a global *://*/* match.
+   - Do not add @noframes: the script is intended to run in matching frames as well as the top document.
+   - For cross-origin iframe coverage, inspect iframe URLs from the page (or ask the user for the relevant frame URL) and add one explicit @match per relevant frame origin/path. A userscript cannot inject into an arbitrary cross-origin frame unless its URL matches the metadata and the userscript manager permits execution there. Do not add broad third-party matches without the user's approval.
+   - Keep @run-at document-start. This is important for observing listeners and intercepting newly-created closed Shadow DOM roots.
+   - Configure only the needed modules, rootSelector, dispatchEvents, and optional body-capture allowlist.
+   - Keep captureBodies: false by default. The user must explicitly enable request-body capture in the panel. If body capture is required, restrict it to the site's own origin and only explicitly approved additional origins.
+   - Do not rewrite unrelated template code. If code is changed, validate with node --check <file>.
+   - Provide the finished .user.js file.
+4. **Give one concise recording scenario.** Usually 4–8 concrete actions and 30–60 seconds. Explain which frame's panel to use. Each matching frame has its own probe panel and produces its own log; logs are not automatically merged.
+5. **Privacy.** Ask the user to inspect the saved JSON before sharing. Never ask them to record banking, mail, medical, authentication or other sensitive pages. Do not enable request-body capture unless essential and explicitly approved.
+6. **Analyze the log.** Read references/reading-logs.md. Reconstruct action → handler → request → DOM/style effect. Tie every factual conclusion to timestamps and records. Separate proven facts, hypotheses and unknowns. If evidence is insufficient, specify exactly which frame, module or scenario is needed for a second pass.
 
-## Правила
+## Capabilities and hard limits
 
-- Не пиши зонд с нуля под каждый запрос: шаблон уже решает самоисключение панели, антишум, маскирование секретов и сохранение файла.
-- По умолчанию `captureBodies: false`. Тела запросов включай только если без них не обойтись и пользователь согласен.
-- Не добавляй запись введённых значений, паролей, куки, заголовков авторизации.
-- Работай только со страницами, к которым у пользователя есть законный доступ. Не используй зонд для обхода авторизации, платного доступа или защиты.
-- Скрипт работает в контексте страницы (`@grant none`, `document-start`, только верхний фрейм). Для iframe убери `@noframes` и поставь `@match` на адрес фрейма.
+- **Closed Shadow DOM:** the template wraps Element.prototype.attachShadow and retains references to roots created after the userscript has run. It can then observe DOM mutations and allow element selection inside those roots. It cannot recover a closed root created before injection; document-start reduces but does not eliminate this case. It also cannot bypass browser/process isolation.
+- **Iframes:** removing @noframes allows execution in frames whose URL matches an explicit @match. Same-origin access from the parent may be possible, but cross-origin frame content is not readable from the parent. To probe a cross-origin child, add a narrow matching rule for that child's URL and ensure Tampermonkey is allowed on that domain. Some sandboxed, browser-internal, extension, inaccessible or protected frames cannot be instrumented.
+- **Request bodies:** the template can capture outgoing textual fetch and XHR request bodies after the user opts in. It limits capture to configured origins and methods, truncates previews, and masks common sensitive field names/patterns. This is best-effort redaction, not a guarantee. Binary bodies are represented by metadata, not contents. Response bodies and WebSocket message contents are not captured by this feature.
+- **Canvas/WebGL:** the probe can report canvas elements and inspect surrounding DOM/events/network, but it does not decode rendered pixels, GPU buffers, WebGL draw calls or scene objects.
+- Each frame records independently. A separate JSON log is produced by each frame's panel.
 
-## Справочные файлы
+## Safety rules
 
-| Читать, когда | Файл |
+- Work only on pages the user is authorized to inspect. Do not bypass login, paywalls, bot protection, download restrictions or other access controls.
+- Never log field values typed by the user, cookies, authorization header values, passwords or authentication secrets.
+- Request-body capture is opt-in, restricted by origin/method, size-limited and redacted on a best-effort basis. Do not claim that redaction is complete.
+- Do not collect more data than the diagnostic question requires. Do not use broad @match rules unless the user explicitly requests and understands the scope.
+- The userscript patches page APIs; if the page behaves differently with it enabled, note that instrumentation may have affected the site.
+
+## Reference files
+
+| Need | File |
 |---|---|
-| Нужно подобрать модули под тип вопроса и сформулировать сценарий | `references/recipes.md` |
-| Нужно понять, что пишет модуль и как меняется поведение | `references/modules.md` |
-| Пришёл лог и его надо разобрать | `references/reading-logs.md` |
-| Нужно решить, что можно просить у пользователя, и что зонд не видит | `references/privacy-and-limits.md` |
+| Module selection and short recording scenarios | references/recipes.md |
+| Module behavior, panel and CONFIG | references/modules.md |
+| Interpret the resulting JSON | references/reading-logs.md |
+| Privacy, limitations and troubleshooting | references/privacy-and-limits.md |
