@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Site Behavior Probe
 // @namespace    probe.site.behavior
-// @version      1.0.0
+// @version      1.1.0
 // @description  Записывает поведение страницы (DOM, события, CSS-анимации, таймеры, сеть и др.). Кнопки: Старт / Стоп / Сохранить лог.
 // @match        https://example.com/*
 // @run-at       document-start
@@ -45,7 +45,7 @@
   };
   // =================================================================================
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const MODS_ON = Object.assign({}, CONFIG.modules);
   const ORIG_ADD = EventTarget.prototype.addEventListener;
   const ORIG_REMOVE = EventTarget.prototype.removeEventListener;
@@ -141,7 +141,7 @@
   function redactStructured(value, key, depth) {
     if (SENSITIVE_FIELD.test(String(key || ''))) return '[REDACTED]';
     if (depth > 12) return '[DEPTH LIMIT]';
-    if (Array.isArray(value)) return value.map((v) => redactStructured(v, '', depth + 1));
+    if (Array.isArray(value)) return value.slice(0, 200).map((v) => redactStructured(v, '', depth + 1));
     if (value && typeof value === 'object') {
       const out = {};
       Object.keys(value).slice(0, 300).forEach((k) => { out[k] = redactStructured(value[k], k, depth + 1); });
@@ -169,7 +169,7 @@
   function bodyPreview(body, contentType) {
     const ct = String(contentType || '');
     if (body == null) return null;
-    if (typeof body === 'string') return { kind: 'text', contentType: ct, preview: trunc(safeBodyText(body, ct), CONFIG.bodyMax) };
+    if (typeof body === 'string') return { kind: 'text', contentType: ct, inputBytes: body.length, preview: trunc(safeBodyText(body.length > CONFIG.bodyMax * 4 ? body.slice(0, CONFIG.bodyMax * 4) : body, ct), CONFIG.bodyMax), inputTruncated: body.length > CONFIG.bodyMax * 4 };
     if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
       const out = new URLSearchParams();
       body.forEach((v, k) => out.append(k, SENSITIVE_FIELD.test(k) ? '[REDACTED]' : redactTextBody(v)));
@@ -178,16 +178,16 @@
     if (typeof FormData !== 'undefined' && body instanceof FormData) {
       const fields = [];
       body.forEach((v, k) => {
-        if (typeof v === 'string') fields.push({ name: k, value: SENSITIVE_FIELD.test(k) ? '[REDACTED]' : trunc(redactTextBody(v), 500) });
+        if (typeof v === 'string') fields.push({ name: k, value: SENSITIVE_FIELD.test(k) ? '[REDACTED]' : trunc(redactTextBody(v), Math.min(500, CONFIG.bodyMax)) });
         else fields.push({ name: k, file: true, type: v.type || '', size: v.size || 0, contentCaptured: false });
       });
-      return { kind: 'formdata', contentType: ct, fields: fields.slice(0, 100) };
+      return { kind: 'formdata', contentType: ct, fields: fields.slice(0, Math.min(100, Math.max(1, Math.floor(CONFIG.bodyMax / 100)))) };
     }
     if (typeof Blob !== 'undefined' && body instanceof Blob) {
-      if (/^(text\/|application\/(?:json|[^;]+\+json|xml|x-www-form-urlencoded))/.test(ct || body.type)) {
+      if (/^(text\/|application\/(?:json|[^;]+\+json|xml|x-www-form-urlencoded))/.test(ct || body.type) && body.size <= CONFIG.bodyMax * 4) {
         return body.text().then((t) => ({ kind: 'blob-text', contentType: ct || body.type, preview: trunc(safeBodyText(t, ct || body.type), CONFIG.bodyMax) }));
       }
-      return { kind: 'binary', contentType: ct || body.type || '', size: body.size, contentCaptured: false };
+      return { kind: 'binary-or-large-text', contentType: ct || body.type || '', size: body.size, contentCaptured: false };
     }
     if (body instanceof ArrayBuffer) return { kind: 'arraybuffer', size: body.byteLength, contentCaptured: false };
     if (ArrayBuffer.isView(body)) return { kind: 'typedarray', type: body.constructor && body.constructor.name, size: body.byteLength, contentCaptured: false };
