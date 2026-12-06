@@ -1,44 +1,63 @@
-# Модули зонда
+# Probe modules and output
 
-Все хуки ставятся при загрузке страницы (document-start), а записывает в лог зонд только между «Старт» и «Стоп». Реестр обработчиков событий копится всегда, поэтому снимок элемента показывает и те обработчики, что были повешены до нажатия «Старт».
+Hooks are installed at document-start; most events are recorded only between Start and Stop. The event-listener registry begins collecting at script load so snapshots can include handlers registered before recording starts.
 
-| Модуль | Что пишет | Когда включать |
+| Module | What it records | When to enable |
 |---|---|---|
-| `dom` | добавление/удаление узлов (до 5 имён), смена атрибутов (старое и новое значение), смена текста | почти всегда: показывает, что именно меняется на странице |
-| `listeners` | вызовы `addEventListener`/`removeEventListener`: цель, тип, начало кода обработчика, стек вызова | когда нужно найти, какой код реагирует на действие |
-| `dispatch` | срабатывания событий (`click`, `input`, `submit`, `dragstart`, `drop` и др.) без значений, плюс семплирование `scroll`, `wheel`, `mousemove` | когда нужна точная последовательность действий пользователя и реакций. По умолчанию выключен: можно включить галочкой в панели |
-| `animations` | события `animationstart/end/iteration/cancel`, `transitionrun/start/end/cancel`, вызовы `element.animate()` с кадрами | вопросы про анимации и переходы |
-| `timers` | `setTimeout`/`setInterval` (задержка, начало кода, стек), `requestAnimationFrame` как сводка по местам вызова | анимации на JS, задержки, опрос по таймеру |
-| `network` | `fetch`, XHR, WebSocket, EventSource, `sendBeacon`: метод, адрес (секреты скрыты), имена заголовков, статус, время, размеры | комментарии, подгрузка, лайки, обновления |
-| `storage` | `localStorage`/`sessionStorage` (ключ и длина значения), имена cookie | состояние, черновики, «запомнить» |
-| `navigation` | `pushState`/`replaceState`, `popstate`, `hashchange`, `visibilitychange`, `load` | SPA-переходы |
-| `observers` | создание `IntersectionObserver`/`ResizeObserver`, `customElements.define`, `attachShadow` | ленивая загрузка, бесконечная прокрутка, веб-компоненты |
-| `errors` | ошибки окна, необработанные промисы, `console.error/warn` | когда что-то «не работает» |
+| dom | Added/removed nodes, attribute changes and text changes in the document and captured Shadow DOM roots | Almost always |
+| listeners | addEventListener / removeEventListener: target, type, handler prefix and stack | Find code reacting to an action |
+| dispatch | Click/input/submit/drag events without typed values; sampled scroll/wheel/mouse movement | Reconstruct user actions |
+| animations | CSS animation/transition events and element.animate() calls | CSS/JS animation |
+| timers | setTimeout/setInterval and requestAnimationFrame call-site summary | Timers, polling, JS animation |
+| network | fetch, XHR, WebSocket, EventSource, sendBeacon: method, sanitized URL, header names, status, timing and sizes | API behavior, comments, lazy loading |
+| network:request:body | Opt-in, truncated and best-effort-redacted textual request-body preview for eligible fetch/XHR requests | Only when request payload structure is essential |
+| storage | localStorage/sessionStorage key and value length; cookie names only | Persisted state |
+| navigation | pushState/replaceState, popstate, hashchange and lifecycle events | SPA navigation |
+| observers | IntersectionObserver/ResizeObserver, customElements.define, attachShadow; new closed roots are retained for DOM observation | Lazy loading, components and Shadow DOM |
+| errors | window errors, unhandled rejections and console.error/warn | Failures |
 
-## Кнопки панели
+## Frames and Shadow DOM
 
-- **Старт / Стоп** (горячая клавиша Alt+Shift+P). При стопе автоматически делается снимок страницы.
-- **Сохранить**: файл `probe_<сайт>_<дата>.json`. **Копировать**: то же в буфер обмена.
-- **Снимок**: ручной снимок страницы (фреймворки, живые анимации, все `@keyframes`).
-- **Элемент**: выбрать элемент кликом. Снимок содержит путь, атрибуты, `outerHTML` (до 600 знаков), вычисленные стили, подходящие CSS-правила (с media-условиями), известные обработчики на элементе и 5 предках.
-- **Модули**: галочки включения модулей прямо в панели.
-- **Сброс**: очистить лог (только когда запись остановлена).
+- @noframes must be absent.
+- A matching userscript executes in each frame whose URL matches its @match rules. For cross-origin children, add explicit, narrow @match rules for the child frame URL. Never use a global match merely to capture an unknown iframe.
+- Each frame has its own panel, state and JSON file. The report's meta.frame identifies top/frame, URL, origin and frame name. The top frame's snapshot lists discovered iframe URLs and whether same-origin access was possible.
+- attachShadow records the host and mode. For roots created after injection, the probe retains the returned ShadowRoot object, observes its DOM and permits element selection inside it even when mode is closed.
+- Existing closed roots created before injection cannot be recovered. Keep @run-at document-start.
 
-## Параметры CONFIG, которые чаще всего правят
+## Panel
 
-| Параметр | Назначение |
+- Start / Stop (Alt+Shift+P): begin/end recording. Stop adds a page snapshot.
+- Save / Copy: export the current frame's JSON log.
+- Snapshot: capture framework, active animation, keyframes, iframe list and known Shadow DOM roots.
+- Element: choose an element; snapshot includes path, attributes, outerHTML (truncated), computed styles, matching CSS rules and known listeners.
+- Modules: toggle modules. Includes an explicit Capture request bodies checkbox. Enabling it requires a browser confirmation.
+- Reset: clear the log while stopped.
+
+## Request-body capture
+
+Disabled by default. When explicitly enabled:
+- Captures only outgoing fetch/XHR request bodies, not responses.
+- Allows same-origin requests by default. Additional origins must be explicitly listed in CONFIG.captureBodyOrigins.
+- Captures only configured methods (default POST, PUT, PATCH).
+- Text/JSON/URL-encoded/FormData textual fields are previewed; JSON keys matching sensitive names are redacted, common bearer/JWT/token patterns and email addresses in text are masked.
+- File/FormData binary parts, Blob/binary streams and ArrayBuffer data are represented by metadata or omitted; the probe does not dump binary content.
+- bodyMax caps textual preview length. Redaction is heuristic and may miss secrets or personal data. Inspect the log before sharing.
+
+## Useful CONFIG values
+
+| Parameter | Meaning |
 |---|---|
-| `modules` | какие модули включены по умолчанию |
-| `rootSelector` | ограничить DOM-модуль областью (например `'#comments'`) |
-| `dispatchEvents` | список типов событий для модуля `dispatch` |
-| `sampleEvents` | как часто писать `scroll`/`mousemove` (мс) |
-| `perKeyPerSecond` | антишум: сколько одинаковых записей в секунду оставлять |
-| `maxEvents` | потолок размера лога (по умолчанию 20000) |
-| `captureBodies` | писать короткие фрагменты тел запросов (по умолчанию нет) |
-| `autoStart` | начать запись сразу при загрузке страницы |
+| modules | Modules enabled initially |
+| rootSelector | Limit DOM logging to a CSS selector |
+| dispatchEvents | Event types recorded |
+| sampleEvents | Sampling intervals in ms |
+| perKeyPerSecond | Anti-noise cap per key |
+| maxEvents | Maximum event count (default 20,000) |
+| captureBodies | Request-body capture; always false by default |
+| captureBodyOrigins | Additional approved request origins |
+| captureBodyMethods | HTTP methods eligible for body capture |
+| bodyMax | Maximum text preview length |
+| maxShadowRoots | Maximum retained ShadowRoot references |
+| autoStart | Start at page load |
 
-`autoStart: true` нужен, когда интересует то, что происходит при самой загрузке (инициализация, первые запросы, появление анимации). Тогда записанный сценарий состоит просто в «открыть страницу и подождать».
-
-## Консольный доступ
-
-`window.__siteProbe` даёт `start()`, `stop()`, `report()`, `snapshot(метка, элемент)`, `save()`. Полезно, если панель мешает сценарию и нужно запускать запись из консоли разработчика.
+window.__siteProbe exposes start(), stop(), report(), snapshot(), save() and copy() in the current frame only.
