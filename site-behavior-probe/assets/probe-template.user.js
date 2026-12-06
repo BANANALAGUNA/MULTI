@@ -6,7 +6,6 @@
 // @match        https://example.com/*
 // @run-at       document-start
 // @grant        none
-// @noframes
 // ==/UserScript==
 
 (function () {
@@ -36,8 +35,11 @@
     maxEvents: 20000,
     maxStr: 200,
     stackDepth: 4,
-    captureBodies: false,             // тела запросов/сообщений НЕ пишем (приватность); true = короткий фрагмент
-    bodyMax: 300,
+    captureBodies: false,             // включается отдельно в панели; по умолчанию выключено
+    captureBodyOrigins: [],            // дополнительные разрешённые origin; same-origin разрешён автоматически
+    captureBodyMethods: ['POST', 'PUT', 'PATCH'],
+    bodyMax: 4096,                     // максимальная длина текстового превью после редактирования секретов
+    maxShadowRoots: 300,
     exposeApi: true,                  // window.__siteProbe.{start,stop,report,snapshot} для консоли
     autoStart: false,
   };
@@ -62,6 +64,9 @@
   const rate = new Map();
   let uiUpdate = () => {};
   let host = null, shadow = null;
+  const knownShadowRoots = [];
+  const domObservers = new Map();
+  let activePicker = null;
 
   // ---------- вспомогательное ----------
   const nowMs = () => Math.round((performance.now() - startedAt) * 10) / 10;
@@ -114,6 +119,98 @@
       return -1;
     } catch (e) { return -1; }
   }
+  const SENSITIVE_FIELD = /(?:pass(?:word)?|passwd|pwd|secret|authorization|proxy[-_]?authorization|cookie|csrf|xsrf|session(?:id)?|jwt|access[-_]?token|refresh[-_]?token|id[-_]?token|api[-_]?key|client[-_]?secret|otp|pin|cvv|ssn|card(?:number)?|email|phone|address)/i;
+  function bodyCaptureAllowed(url, method) {
+    if (!CONFIG.captureBodies) return false;
+    if (!CONFIG.captureBodyMethods.includes(String(method || 'GET').toUpperCase())) return false;
+    try {
+      const u = new URL(String(url), location.href);
+      return u.origin === location.origin || CONFIG.captureBodyOrigins.includes(u.origin);
+    } catch (e) { return false; }
+  }
+  function redactTextBody(value) {
+    let s = String(value == null ? '' : value);
+    s = s
+      .replace(/(\b(?:authorization|proxy-authorization)\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?[^\s,;"']+/ig, '$1[REDACTED]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/ig, 'Bearer [REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[JWT REDACTED]')
+      .replace(/(\b(?:access_token|refresh_token|id_token|token|password|passwd|secret|api_key|client_secret|csrf|xsrf|sessionid)\s*[=:]\s*)([^&\s,;"']+)/ig, '$1[REDACTED]')
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/ig, '[EMAIL REDACTED]');
+    return s;
+  }
+  function redactStructured(value, key, depth) {
+    if (SENSITIVE_FIELD.test(String(key || ''))) return '[REDACTED]';
+    if (depth > 12) return '[DEPTH LIMIT]';
+    if (Array.isArray(value)) return value.map((v) => redactStructured(v, '', depth + 1));
+    if (value && typeof value === 'object') {
+      const out = {};
+      Object.keys(value).slice(0, 300).forEach((k) => { out[k] = redactStructured(value[k], k, depth + 1); });
+      return out;
+    }
+    return typeof value === 'string' ? redactTextBody(value) : value;
+  }
+  function safeBodyText(text, contentType) {
+    const raw = String(text == null ? '' : text);
+    const ct = String(contentType || '').toLowerCase();
+    try {
+      if (ct.includes('application/json') || /^[\s]*[\[{]/.test(raw)) {
+        return JSON.stringify(redactStructured(JSON.parse(raw), '', 0));
+      }
+    } catch (e) {}
+    try {
+      if (ct.includes('application/x-www-form-urlencoded')) {
+        const p = new URLSearchParams(raw), out = new URLSearchParams();
+        p.forEach((v, k) => out.append(k, SENSITIVE_FIELD.test(k) ? '[REDACTED]' : redactTextBody(v)));
+        return out.toString();
+      }
+    } catch (e) {}
+    return redactTextBody(raw);
+  }
+  function bodyPreview(body, contentType) {
+    const ct = String(contentType || '');
+    if (body == null) return null;
+    if (typeof body === 'string') return { kind: 'text', contentType: ct, preview: trunc(safeBodyText(body, ct), CONFIG.bodyMax) };
+    if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
+      const out = new URLSearchParams();
+      body.forEach((v, k) => out.append(k, SENSITIVE_FIELD.test(k) ? '[REDACTED]' : redactTextBody(v)));
+      return { kind: 'urlsearchparams', contentType: ct, preview: trunc(out.toString(), CONFIG.bodyMax) };
+    }
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      const fields = [];
+      body.forEach((v, k) => {
+        if (typeof v === 'string') fields.push({ name: k, value: SENSITIVE_FIELD.test(k) ? '[REDACTED]' : trunc(redactTextBody(v), 500) });
+        else fields.push({ name: k, file: true, type: v.type || '', size: v.size || 0, contentCaptured: false });
+      });
+      return { kind: 'formdata', contentType: ct, fields: fields.slice(0, 100) };
+    }
+    if (typeof Blob !== 'undefined' && body instanceof Blob) {
+      if (/^(text\/|application\/(?:json|[^;]+\+json|xml|x-www-form-urlencoded))/.test(ct || body.type)) {
+        return body.text().then((t) => ({ kind: 'blob-text', contentType: ct || body.type, preview: trunc(safeBodyText(t, ct || body.type), CONFIG.bodyMax) }));
+      }
+      return { kind: 'binary', contentType: ct || body.type || '', size: body.size, contentCaptured: false };
+    }
+    if (body instanceof ArrayBuffer) return { kind: 'arraybuffer', size: body.byteLength, contentCaptured: false };
+    if (ArrayBuffer.isView(body)) return { kind: 'typedarray', type: body.constructor && body.constructor.name, size: body.byteLength, contentCaptured: false };
+    return { kind: 'unsupported', type: Object.prototype.toString.call(body), contentCaptured: false };
+  }
+  function recordRequestBody(id, url, method, body, contentType) {
+    if (!bodyCaptureAllowed(url, method) || body == null) return;
+    try {
+      const preview = bodyPreview(body, contentType);
+      Promise.resolve(preview).then((data) => {
+        if (data != null) rec('network', 'request:body', { id, method: String(method).toUpperCase(), url: safeUrl(url), contentType: trunc(contentType || '', 120), requestBody: data }, 'request-body:' + id);
+      }).catch((e) => rec('errors', 'body-capture-error', { id, error: trunc(e && e.message || e) }));
+    } catch (e) {
+      rec('errors', 'body-capture-error', { id, error: trunc(e && e.message || e) });
+    }
+  }
+  function contentTypeFrom(headers) {
+    try {
+      const h = new Headers(headers || undefined);
+      return h.get('content-type') || '';
+    } catch (e) { return ''; }
+  }
+
   function limited(key) {
     const t = performance.now();
     let r = rate.get(key);
@@ -197,13 +294,25 @@
   patch(window, 'fetch', (orig) => function (input, init) {
     let id = 0;
     const t0 = performance.now();
+    let method = 'GET', url = '', headers = null;
     try {
       id = ++netSeq;
-      const method = (init && init.method) || (input && input.method) || 'GET';
-      const url = typeof input === 'string' ? input : (input && input.url) || String(input);
+      const isReq = typeof Request !== 'undefined' && input instanceof Request;
+      method = String((init && init.method) || (isReq && input.method) || (input && input.method) || 'GET').toUpperCase();
+      url = typeof input === 'string' ? input : (input && input.url) || String(input);
+      headers = (init && init.headers) || (isReq && input.headers) || undefined;
       const hdrNames = [];
-      try { const h = new Headers((init && init.headers) || (input && input.headers) || undefined); h.forEach((v, k) => hdrNames.push(k)); } catch (e) {}
-      rec('network', 'fetch', { id, method: String(method).toUpperCase(), url: safeUrl(url), headerNames: hdrNames, bodyBytes: sizeOf(init && init.body), body: (CONFIG.captureBodies && init && typeof init.body === 'string') ? trunc(init.body, CONFIG.bodyMax) : undefined, stack: stk(2) });
+      try { const h = new Headers(headers); h.forEach((v, k) => hdrNames.push(k)); } catch (e) {}
+      rec('network', 'fetch', { id, method, url: safeUrl(url), headerNames: hdrNames, bodyBytes: sizeOf(init && init.body), stack: stk(2) });
+      if (init && Object.prototype.hasOwnProperty.call(init, 'body')) {
+        recordRequestBody(id, url, method, init.body, contentTypeFrom(headers));
+      } else if (isReq && input.body) {
+        try {
+          input.clone().text().then((bodyText) => recordRequestBody(id, url, method, bodyText, contentTypeFrom(headers)));
+        } catch (e) {
+          rec('errors', 'body-capture-error', { id, error: trunc(e && e.message || e) });
+        }
+      }
     } catch (e) {}
     const p = orig.apply(this, arguments);
     try {
@@ -217,7 +326,14 @@
     if (!X) return;
     const meta = new WeakMap();
     patch(X, 'open', (orig) => function (method, url) {
-      try { meta.set(this, { id: ++netSeq, method: String(method).toUpperCase(), url: safeUrl(url) }); } catch (e) {}
+      try { meta.set(this, { id: ++netSeq, method: String(method).toUpperCase(), url: safeUrl(url), rawUrl: String(url), contentType: '' }); } catch (e) {}
+      return orig.apply(this, arguments);
+    });
+    patch(X, 'setRequestHeader', (orig) => function (name, value) {
+      try {
+        const m = meta.get(this);
+        if (m && String(name).toLowerCase() === 'content-type') m.contentType = String(value);
+      } catch (e) {}
       return orig.apply(this, arguments);
     });
     patch(X, 'send', (orig) => function (body) {
@@ -226,6 +342,7 @@
         if (m) {
           const t0 = performance.now(), xhr = this;
           rec('network', 'xhr', { id: m.id, method: m.method, url: m.url, bodyBytes: sizeOf(body), stack: stk(2) });
+          recordRequestBody(m.id, m.rawUrl, m.method, body, m.contentType);
           ORIG_ADD.call(xhr, 'loadend', function () { rec('network', 'xhr:done', { id: m.id, status: xhr.status, ms: Math.round(performance.now() - t0) }); });
         }
       } catch (e) {}
@@ -280,9 +397,20 @@
     try { rec('observers', 'customElements.define', { name, cls: ctor && ctor.name, stack: stk(2) }); } catch (e) {}
     return orig.apply(this, arguments);
   });
+  function registerShadowRoot(root, hostEl, mode) {
+    try {
+      const entry = { root, host: hostEl, mode: mode || 'open', createdAt: Math.round(performance.now()) };
+      knownShadowRoots.push(entry);
+      if (knownShadowRoots.length > CONFIG.maxShadowRoots) knownShadowRoots.shift();
+      rec('observers', 'attachShadow', { host: describe(hostEl), mode: entry.mode, rootIndex: knownShadowRoots.length - 1, stack: [] });
+      if (recording && MODS_ON.dom) observeDomRoot(root, hostEl, 'shadow');
+      if (activePicker) activePicker.addRoot(root);
+    } catch (e) {}
+  }
   patch(Element.prototype, 'attachShadow', (orig) => function (init) {
-    try { if (!isProbeNode(this)) rec('observers', 'attachShadow', { host: describe(this), mode: init && init.mode, stack: stk(2) }); } catch (e) {}
-    return orig.apply(this, arguments);
+    const root = orig.apply(this, arguments);
+    try { if (!isProbeNode(this)) registerShadowRoot(root, this, init && init.mode); } catch (e) {}
+    return root;
   });
 
   // ---------- модуль: анимации (patch для element.animate) ----------
@@ -325,27 +453,48 @@
   function stopLive() { live.forEach(([t, ty, fn, o]) => { try { ORIG_REMOVE.call(t, ty, fn, o); } catch (e) {} }); live = []; stopDom(); }
 
   // ---------- модуль: DOM ----------
-  let mo = null;
-  function inRoot(n) { try { if (!CONFIG.rootSelector) return true; const el = n.nodeType === 1 ? n : n.parentElement; return !!(el && el.closest(CONFIG.rootSelector)); } catch (e) { return true; } }
-  function startDom() {
-    if (mo || !ORIG_MO) return;
-    mo = new ORIG_MO((list) => {
+  function inRoot(n, hostEl) {
+    try {
+      if (!CONFIG.rootSelector) return true;
+      let el = n && (n.nodeType === 1 ? n : n.parentElement);
+      if (!el && hostEl) el = hostEl;
+      if (el && el.closest && el.closest(CONFIG.rootSelector)) return true;
+      return !!(hostEl && hostEl.closest && hostEl.closest(CONFIG.rootSelector));
+    } catch (e) { return true; }
+  }
+  function observeDomRoot(root, hostEl, scope) {
+    if (!ORIG_MO || domObservers.has(root)) return;
+    const mo = new ORIG_MO((list) => {
       if (!recording || !MODS_ON.dom) return;
       for (const m of list) {
         const tg = m.target;
-        if (isProbeNode(tg) || !inRoot(tg)) continue;
+        if (isProbeNode(tg) || !inRoot(tg, hostEl)) continue;
+        const common = { scope: scope || 'document', rootHost: hostEl ? describe(hostEl) : undefined };
         if (m.type === 'childList') {
-          rec('dom', 'childList', { target: describe(tg), added: Array.from(m.addedNodes).slice(0, 5).map(describe), removed: Array.from(m.removedNodes).slice(0, 5).map(describe), addedCount: m.addedNodes.length, removedCount: m.removedNodes.length }, 'cl:' + describe(tg));
+          rec('dom', 'childList', Object.assign({ target: describe(tg), added: Array.from(m.addedNodes).slice(0, 5).map(describe), removed: Array.from(m.removedNodes).slice(0, 5).map(describe), addedCount: m.addedNodes.length, removedCount: m.removedNodes.length }, common), 'cl:' + (scope || 'document') + describe(tg));
         } else if (m.type === 'attributes') {
-          rec('dom', 'attr', { target: describe(tg), name: m.attributeName, old: m.oldValue == null ? null : trunc(m.oldValue, 120), now: trunc(tg.getAttribute(m.attributeName), 120) }, 'at:' + describe(tg) + m.attributeName);
+          rec('dom', 'attr', Object.assign({ target: describe(tg), name: m.attributeName, old: m.oldValue == null ? null : trunc(m.oldValue, 120), now: trunc(tg.getAttribute(m.attributeName), 120) }, common), 'at:' + describe(tg) + m.attributeName);
         } else if (m.type === 'characterData') {
-          rec('dom', 'text', { target: describe(tg.parentElement), old: trunc(m.oldValue || '', 80), now: trunc(tg.data || '', 80) }, 'tx:' + describe(tg.parentElement));
+          rec('dom', 'text', Object.assign({ target: describe(tg.parentElement), old: trunc(m.oldValue || '', 80), now: trunc(m.data || '', 80) }, common), 'tx:' + describe(tg.parentElement));
         }
       }
     });
-    mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
+    try {
+      mo.observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
+      domObservers.set(root, mo);
+    } catch (e) {}
   }
-  function stopDom() { if (mo) { try { mo.takeRecords(); mo.disconnect(); } catch (e) {} mo = null; } }
+  function startDom() {
+    if (!document.documentElement) return;
+    observeDomRoot(document.documentElement, null, 'document');
+    knownShadowRoots.forEach((s) => observeDomRoot(s.root, s.host, 'shadow'));
+  }
+  function stopDom() {
+    for (const [root, mo] of domObservers.entries()) {
+      try { mo.takeRecords(); mo.disconnect(); } catch (e) {}
+    }
+    domObservers.clear();
+  }
 
   // ---------- снимки ----------
   function detectFrameworks() {
@@ -418,8 +567,23 @@
     const rc = el.getBoundingClientRect();
     return { path: cssPath(el), tag: el.tagName.toLowerCase(), customElement: el.tagName.includes('-') ? el.tagName.toLowerCase() : undefined, shadowRoot: !!el.shadowRoot, rect: [Math.round(rc.x), Math.round(rc.y), Math.round(rc.width), Math.round(rc.height)], attrs: data, outerHTML: trunc(el.outerHTML, 600), computed: style, matchedRules: rules, listeners: lst, childCount: el.children.length };
   }
+  function frameInventory() {
+    try {
+      return Array.from(document.querySelectorAll('iframe,frame')).slice(0, 100).map((f, i) => {
+        let sameOrigin = false;
+        try { sameOrigin = !!(f.contentDocument && f.contentDocument.documentElement); } catch (e) {}
+        const r = f.getBoundingClientRect();
+        return { index: i, tag: f.tagName.toLowerCase(), src: safeUrl(f.getAttribute('src') || ''), title: trunc(f.title || '', 100), name: trunc(f.name || '', 80), sandbox: f.getAttribute('sandbox'), sameOriginAccessible: sameOrigin, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] };
+      });
+    } catch (e) { return []; }
+  }
+  function frameInfo() {
+    let parentAccessible = false;
+    try { parentAccessible = window === window.top || !!window.parent.location.href; } catch (e) {}
+    return { isTopFrame: window === window.top, url: safeUrl(location.href), origin: location.origin, name: trunc(window.name || '', 100), parentAccessible };
+  }
   function takeSnapshot(label, el) {
-    const s = { t: recording ? nowMs() : null, label: label || 'page', frameworks: detectFrameworks(), animationsNow: liveAnimations(), keyframes: dumpKeyframes(), listenersKnown: registry.length };
+    const s = { t: recording ? nowMs() : null, label: label || 'page', frameworks: detectFrameworks(), animationsNow: liveAnimations(), keyframes: dumpKeyframes(), listenersKnown: registry.length, shadowRoots: knownShadowRoots.slice(0, 100).map((r, i) => ({ index: i, host: describe(r.host), mode: r.mode, createdAt: r.createdAt })), iframes: frameInventory() };
     if (el) s.element = snapshotElement(el);
     snapshots.push(s);
     if (snapshots.length > 30) snapshots.shift();
@@ -454,7 +618,7 @@
     const top = Array.from(rafSites.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([site, n]) => ({ site, calls: n }));
     return {
       tool: 'site-behavior-probe', version: VERSION,
-      meta: { url: safeUrl(location.href), title: trunc(document.title, 100), ua: navigator.userAgent, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, recordedAtISO: new Date(Date.now() - (performance.now() - startedAt)).toISOString(), durationMs: Math.round((stoppedAt || performance.now()) - startedAt), modules: MODS_ON, rootSelector: CONFIG.rootSelector || null, captureBodies: CONFIG.captureBodies },
+      meta: { url: safeUrl(location.href), title: trunc(document.title, 100), ua: navigator.userAgent, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, recordedAtISO: new Date(Date.now() - (performance.now() - startedAt)).toISOString(), durationMs: Math.round((stoppedAt || performance.now()) - startedAt), modules: MODS_ON, rootSelector: CONFIG.rootSelector || null, captureBodies: CONFIG.captureBodies, captureBodyOrigins: CONFIG.captureBodyOrigins, frame: frameInfo() },
       summary: { eventCount: log.length, dropped, counts, suppressedPerKey: suppressed, requestAnimationFrameTopSites: top },
       snapshots, events: log,
     };
@@ -506,6 +670,7 @@
       '<div class="s" data-r="status">Готов. Нажмите «Старт», выполните действия на странице, затем «Стоп» и «Сохранить».</div><div class="s" data-r="stats"></div>' +
       '<div class="m" data-r="mods"></div><div class="hint">Горячая клавиша: Alt+Shift+P — старт/стоп</div></div>';
     shadow.appendChild(root);
+    root.querySelector('.t').textContent = 'Site Probe · ' + (window === window.top ? 'TOP' : 'FRAME ' + location.host);
     const $ = (s) => root.querySelector(s);
     const modsBox = $('[data-r=mods]');
     Object.keys(MODS_ON).forEach((k) => {
@@ -514,6 +679,23 @@
       ORIG_ADD.call(c, 'change', () => { MODS_ON[k] = c.checked; });
       l.appendChild(c); l.appendChild(document.createTextNode(' ' + k)); modsBox.appendChild(l);
     });
+    const bodyLabel = document.createElement('label');
+    bodyLabel.style.width = '100%';
+    bodyLabel.style.marginTop = '5px';
+    const bodyCheck = document.createElement('input');
+    bodyCheck.type = 'checkbox';
+    bodyCheck.checked = !!CONFIG.captureBodies;
+    ORIG_ADD.call(bodyCheck, 'change', () => {
+      if (bodyCheck.checked) {
+        const ok = window.confirm('Записывать тела исходящих POST/PUT/PATCH-запросов? Лог может содержать личные данные. Сбор ограничен same-origin и явно разрешёнными origin; известные секретные поля маскируются, но защита не абсолютна. Не включайте на страницах входа, оплаты, почты и банков.');
+        if (!ok) bodyCheck.checked = false;
+      }
+      CONFIG.captureBodies = bodyCheck.checked;
+    });
+    bodyLabel.appendChild(bodyCheck);
+    bodyLabel.appendChild(document.createTextNode(' Capture request bodies (opt-in)'));
+    modsBox.appendChild(bodyLabel);
+
     uiUpdate = () => {
       root.classList.toggle('rec', recording);
       $('[data-a=start]').disabled = recording;
@@ -530,11 +712,42 @@
       const box = document.createElement('div');
       box.setAttribute('style', 'position:fixed;pointer-events:none;border:2px solid #4cc2ff;background:rgba(76,194,255,.15);z-index:2147483646;display:none');
       shadow.appendChild(box); say('Наведите на элемент и кликните. Esc — отмена.');
-      const mv = (e) => { const t = e.target; if (isProbeNode(t)) return; const r = t.getBoundingClientRect(); box.style.display = 'block'; box.style.left = r.left + 'px'; box.style.top = r.top + 'px'; box.style.width = r.width + 'px'; box.style.height = r.height + 'px'; };
-      const ck = (e) => { if (isProbeNode(e.target)) return; e.preventDefault(); e.stopPropagation(); const t = e.target; pickOff(); takeSnapshot('element', t); say('Снимок элемента добавлен: ' + describe(t)); };
+      const installed = new Set();
+      const mv = (e) => {
+        const t = e.target;
+        if (!t || isProbeNode(t) || typeof t.getBoundingClientRect !== 'function') return;
+        const r = t.getBoundingClientRect();
+        box.style.display = 'block'; box.style.left = r.left + 'px'; box.style.top = r.top + 'px'; box.style.width = r.width + 'px'; box.style.height = r.height + 'px';
+      };
+      const isRetargetedShadowHost = (target) => knownShadowRoots.some((r) => r.host === target);
+      const ck = (e) => {
+        if (isProbeNode(e.target) || isRetargetedShadowHost(e.target)) return;
+        e.preventDefault(); e.stopPropagation();
+        const t = e.target;
+        pickOff(); takeSnapshot('element', t); say('Снимок элемента добавлен: ' + describe(t));
+      };
       const ky = (e) => { if (e.key === 'Escape') { pickOff(); say('Выбор отменён.'); } };
-      ORIG_ADD.call(window, 'mousemove', mv, true); ORIG_ADD.call(window, 'click', ck, true); ORIG_ADD.call(window, 'keydown', ky, true);
-      pickOff = () => { ORIG_REMOVE.call(window, 'mousemove', mv, true); ORIG_REMOVE.call(window, 'click', ck, true); ORIG_REMOVE.call(window, 'keydown', ky, true); box.remove(); pickOff = null; };
+      const addRoot = (target) => {
+        if (!target || installed.has(target)) return;
+        installed.add(target);
+        ORIG_ADD.call(target, 'pointermove', mv, true);
+        ORIG_ADD.call(target, 'mousemove', mv, true);
+        ORIG_ADD.call(target, 'click', ck, true);
+      };
+      addRoot(document);
+      knownShadowRoots.forEach((r) => addRoot(r.root));
+      activePicker = { addRoot };
+      ORIG_ADD.call(window, 'keydown', ky, true);
+      pickOff = () => {
+        installed.forEach((target) => {
+          ORIG_REMOVE.call(target, 'pointermove', mv, true);
+          ORIG_REMOVE.call(target, 'mousemove', mv, true);
+          ORIG_REMOVE.call(target, 'click', ck, true);
+        });
+        ORIG_REMOVE.call(window, 'keydown', ky, true);
+        if (activePicker && activePicker.addRoot === addRoot) activePicker = null;
+        box.remove(); pickOff = null;
+      };
     }
     ORIG_ADD.call(root, 'click', async (e) => {
       const a = e.target && e.target.getAttribute && e.target.getAttribute('data-a');
