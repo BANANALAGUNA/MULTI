@@ -210,6 +210,46 @@
       return h.get('content-type') || '';
     } catch (e) { return ''; }
   }
+  async function captureRequestObjectBody(request, id, url, method, contentType) {
+    if (!bodyCaptureAllowed(url, method) || !request.body) return;
+    const ct = String(contentType || '').toLowerCase();
+    if (ct && !/^(text\/|application\/(?:json|[^;]+\+json|xml|x-www-form-urlencoded))/.test(ct)) {
+      rec('network', 'request:body', { id, method, url: safeUrl(url), requestBody: { kind: 'binary-or-nontext', contentType: trunc(ct, 120), contentCaptured: false } }, 'request-body:' + id);
+      return;
+    }
+    const reader = request.clone().body.getReader();
+    const chunks = [];
+    const maxBytes = CONFIG.bodyMax * 4;
+    let total = 0, cut = false;
+    try {
+      while (total < maxBytes) {
+        const part = await reader.read();
+        if (part.done) break;
+        const chunk = part.value;
+        const remaining = maxBytes - total;
+        if (chunk.byteLength > remaining) {
+          chunks.push(chunk.subarray(0, remaining));
+          total += remaining;
+          cut = true;
+          break;
+        }
+        chunks.push(chunk);
+        total += chunk.byteLength;
+      }
+      if (cut) { try { await reader.cancel(); } catch (e) {} }
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      chunks.forEach((chunk) => { bytes.set(chunk, offset); offset += chunk.byteLength; });
+      let textBody = new TextDecoder('utf-8').decode(bytes);
+      if (cut) textBody += ' [BODY TRUNCATED AT PROBE LIMIT]';
+      recordRequestBody(id, url, method, textBody, contentType);
+    } catch (e) {
+      try { await reader.cancel(); } catch (e2) {}
+      rec('errors', 'body-capture-error', { id, error: trunc(e && e.message || e) });
+    } finally {
+      try { reader.releaseLock(); } catch (e) {}
+    }
+  }
 
   function limited(key) {
     const t = performance.now();
@@ -307,11 +347,9 @@
       if (init && Object.prototype.hasOwnProperty.call(init, 'body')) {
         recordRequestBody(id, url, method, init.body, contentTypeFrom(headers));
       } else if (isReq && input.body) {
-        try {
-          input.clone().text().then((bodyText) => recordRequestBody(id, url, method, bodyText, contentTypeFrom(headers)));
-        } catch (e) {
+        captureRequestObjectBody(input, id, url, method, contentTypeFrom(headers)).catch((e) => {
           rec('errors', 'body-capture-error', { id, error: trunc(e && e.message || e) });
-        }
+        });
       }
     } catch (e) {}
     const p = orig.apply(this, arguments);
