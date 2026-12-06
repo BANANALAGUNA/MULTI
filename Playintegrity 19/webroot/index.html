@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Pixel Beta fingerprint</title>
+<style>
+:root{
+  --bg:#f3f5f8; --card:#ffffff; --text:#17202a; --muted:#677382; --line:#e1e6ec;
+  --accent:#1a73e8; --accent-text:#ffffff;
+  --sel:rgba(46,160,67,.20); --selb:#2ea043; --ok:#2ea043; --err:#d93025;
+  --shadow:0 1px 3px rgba(0,0,0,.08); --con-bg:#10151b; --con-text:#cfe3d4;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0e1217; --card:#171d25; --text:#e7ebf0; --muted:#8b97a6; --line:#242c37;
+    --accent:#6ea8fe; --accent-text:#0b1220;
+    --sel:rgba(63,185,80,.22); --selb:#3fb950; --ok:#3fb950; --err:#ff7b72;
+    --shadow:none; --con-bg:#0a0d11; --con-text:#cfe3d4;
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{
+  display:flex;flex-direction:column;background:var(--bg);color:var(--text);
+  font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding-top:env(safe-area-inset-top);
+}
+header{display:flex;align-items:center;gap:8px;padding:14px 16px 6px}
+header h1{flex:1;margin:0;font-size:20px;font-weight:700;letter-spacing:.2px}
+header .sub{font-size:12.5px;color:var(--muted);font-weight:400;display:block;margin-top:2px}
+.icon-btn{width:40px;height:40px;border:0;border-radius:12px;background:var(--card);color:var(--text);
+  box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.icon-btn:disabled{opacity:.45}
+.icon-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.status{margin:6px 12px 4px;padding:12px 14px;border-radius:14px;background:var(--card);box-shadow:var(--shadow)}
+.status .lbl{font-size:11.5px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted)}
+.status .cur{font-weight:600;margin-top:2px}
+.status .fp{margin-top:4px;font:11.5px/1.35 ui-monospace,Menlo,Consolas,monospace;color:var(--muted);word-break:break-all;user-select:text}
+#demo{display:none;margin:6px 12px 0;padding:6px 10px;border-radius:10px;background:rgba(255,170,0,.18);font-size:12px}
+.wrap{flex:1;min-height:0;position:relative}
+#listWrap,#conWrap{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
+#list{padding:4px 0 12px}
+.item{display:flex;align-items:center;gap:10px;margin:8px 12px;padding:13px 14px;border-radius:14px;
+  background:var(--card);border:2px solid transparent;box-shadow:var(--shadow);cursor:pointer;
+  transition:background .15s,border-color .15s}
+.item .txt{flex:1;min-width:0}
+.item .name{font-weight:600}
+.item .code{font:12px/1.3 ui-monospace,Menlo,Consolas,monospace;color:var(--muted);margin-top:1px}
+.item .badge{display:none;font-size:11px;padding:2px 8px;border-radius:20px;background:var(--line);color:var(--muted)}
+.item.cur .badge{display:inline-block}
+.item .tick{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);flex:0 0 22px;position:relative}
+.item.sel{background:var(--sel);border-color:var(--selb)}
+.item.sel .tick{border-color:var(--selb);background:var(--selb)}
+.item.sel .tick::after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+.msg{margin:28px 24px;text-align:center;color:var(--muted)}
+.msg .big{font-size:15px;color:var(--text);margin-bottom:6px}
+.msg button{margin-top:14px;padding:10px 18px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-text);font:600 14px system-ui;cursor:pointer}
+.spin{display:inline-block;width:16px;height:16px;border:2.5px solid currentColor;border-right-color:transparent;
+  border-radius:50%;animation:s .8s linear infinite;vertical-align:-3px;margin-right:8px}
+@keyframes s{to{transform:rotate(360deg)}}
+#con{margin:0;padding:12px 14px;min-height:100%;background:var(--con-bg);color:var(--con-text);
+  font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all;user-select:text}
+footer{display:flex;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.btn{height:50px;border:0;border-radius:14px;font:600 15px system-ui,sans-serif;cursor:pointer;
+  transition:background .15s,opacity .15s}
+#btnCon{flex:0 0 36%;background:transparent;border:2px solid var(--line);color:var(--text)}
+#btnCon.on{border-color:var(--accent);color:var(--accent)}
+#btnInst{flex:1;background:var(--accent);color:var(--accent-text)}
+#btnInst.done{background:var(--ok);color:#fff}
+#btnInst.err{background:var(--err);color:#fff}
+#btnInst:disabled{opacity:.5;cursor:default}
+#toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  max-width:88%;padding:10px 16px;border-radius:12px;background:rgba(30,34,40,.94);color:#fff;font-size:13.5px;
+  opacity:0;pointer-events:none;transition:opacity .2s;text-align:center}
+#toast.show{opacity:1}
+/* KEYBOX_TAB_V7 */
+#tabs{display:flex;gap:6px;margin:2px 12px 6px;padding:4px;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
+#tabs .tab{flex:1;height:38px;border:0;border-radius:11px;background:transparent;color:var(--muted);font:600 13px/1 system-ui,sans-serif;letter-spacing:.6px;cursor:pointer;transition:background .15s,color .15s}
+#tabs .tab.on{background:var(--accent);color:var(--accent-text)}
+#keyWrap,#keyFrameWrap,#kbSrc{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
+#keyFrameWrap{overflow:hidden;background:var(--card)}
+#keyFrame{width:100%;height:100%;border:0;display:block}
+#kbSrc{padding:18px 16px;display:flex;flex-direction:column;gap:12px}
+#kbSrc[hidden]{display:none}
+.kb-src-title{font-size:11.5px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:2px}
+.kb-src{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:16px 18px;border:2px solid var(--line);border-radius:18px;background:var(--card);box-shadow:var(--shadow);cursor:pointer;transition:border-color .15s,transform .12s}
+.kb-src:active{transform:scale(.985);border-color:var(--accent)}
+.kb-src b{font:600 15px ui-monospace,Menlo,Consolas,monospace;color:var(--text)}
+.kb-src i{font-style:normal;font-size:12px;color:var(--muted)}
+#keyTools{display:flex;align-items:center;gap:10px;padding:6px 12px 0}
+#kbSort,#kbBack,#kbBackFrame{border:0;border-radius:20px;padding:7px 14px;background:var(--card);color:var(--muted);box-shadow:var(--shadow);font:600 12px system-ui,sans-serif;cursor:pointer}
+#kbSort.on{background:var(--sel);color:var(--selb)}
+#kbBackFrame{position:absolute;top:8px;left:8px;z-index:5}
+#kbCount{font-size:12px;color:var(--muted)}
+#keyList{padding:2px 0 16px}
+.kitem{margin:8px 12px;padding:13px 14px;border-radius:14px;background:var(--card);box-shadow:var(--shadow);cursor:pointer;transition:transform .12s}
+.kitem:active{transform:scale(.985)}
+.kname{font-weight:700;font-size:15.5px}
+.kbadges{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.kb-pill{font-size:11px;font-weight:600;padding:3px 9px;border-radius:20px;background:var(--line);color:var(--muted)}
+.kb-pill.kb-ok{background:var(--sel);color:var(--selb)}
+.kb-pill.kb-bad{background:rgba(217,48,37,.16);color:var(--err)}
+.kb-pill.kb-warn{background:rgba(255,170,0,.18);color:#c07c00}
+.kdates{margin-top:8px;font-size:12.5px;line-height:1.5;color:var(--muted)}
+.kb-sha{margin-top:6px;font:11px/1.4 ui-monospace,Menlo,Consolas,monospace;color:var(--muted);word-break:break-all}
+#kbOverlay{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.5);padding:18px}
+#kbOverlay[hidden]{display:none}
+#kbDialog{width:100%;max-width:420px;max-height:86vh;overflow:auto;background:var(--card);color:var(--text);border-radius:18px;box-shadow:var(--shadow);padding:18px}
+#kbTitle{font-size:18px;font-weight:700}
+#kbMeta{margin-top:8px}
+#kbMeta .kbadges{margin-top:0}
+.kb-lbl{margin:14px 0 6px;font-size:11.5px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted)}
+.kb-dest{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);margin-bottom:8px;cursor:pointer}
+.kb-dest.on{border-color:var(--accent);background:var(--sel)}
+.kb-dest input{accent-color:var(--accent);width:18px;height:18px;flex:0 0 18px}
+.kb-dest span{display:flex;flex-direction:column;min-width:0}
+.kb-dest b{font-size:14px}
+.kb-dest i{font-style:normal;font-size:11.5px;color:var(--muted);word-break:break-all}
+#kbCustom{width:100%;height:44px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);padding:0 12px;font:13px ui-monospace,Menlo,Consolas,monospace;margin-bottom:8px}
+#kbCustom:disabled{opacity:.5}
+.kb-chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:4px 0 6px}
+.kb-chk input{accent-color:var(--accent);width:17px;height:17px}
+#kbErr{margin:6px 0;padding:9px 12px;border-radius:10px;background:rgba(217,48,37,.14);color:var(--err);font-size:12.5px;word-break:break-all}
+.kb-btns{display:flex;gap:10px;margin-top:12px}
+.kb-btns button{flex:1;height:46px;border:0;border-radius:13px;font:600 14.5px system-ui,sans-serif;cursor:pointer}
+#kbCancel{background:transparent;border:2px solid var(--line);color:var(--text)}
+#kbSave{background:var(--accent);color:var(--accent-text)}
+#kbSave:disabled{opacity:.6}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pixel Beta отпечаток<span class="sub">Выберите устройство и нажмите «Установить»</span></h1>
+  <button class="icon-btn" id="btnRef" title="Обновить список" aria-label="Обновить список">
+    <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+  </button>
+</header>
+<nav id="tabs">
+  <button class="tab on" id="tabDev">УСТРОЙСТВО</button>
+  <button class="tab" id="tabKey">KEYBOX</button>
+</nav>
+<div id="demo">Демо-режим: страница открыта вне WebUI, команды эмулируются.</div>
+<section class="status">
+  <div class="lbl">Сейчас установлено</div>
+  <div class="cur" id="cur">—</div>
+  <div class="fp" id="fp"></div>
+</section>
+<div class="wrap">
+  <div id="listWrap"><div id="list"></div></div>
+  <div id="keyWrap" hidden>
+    <div id="keyTools"><button id="kbBack">← Источник</button><button id="kbSort" class="on">Сначала действующие</button><span id="kbCount"></span></div>
+    <div id="keyList"></div>
+  </div>
+  <div id="keyFrameWrap" hidden><button id="kbBackFrame">← Источник</button><iframe id="keyFrame" allow="clipboard-read *; clipboard-write *"></iframe></div>
+  <div id="kbSrc" hidden>
+    <div class="kb-src-title">Источник keybox</div>
+    <button class="kb-src" id="kbSrcTakr"><b>keybox.kowx712.cc</b><i>нативная страница сайта · подтверждение на сайте</i></button>
+    <button class="kb-src" id="kbSrcEvoker"><b>evoker.qzz.io/keys</b><i>быстрый парсинг · мгновенная загрузка без токенов</i></button>
+  </div>
+  <div id="conWrap" hidden><pre id="con"></pre></div>
+</div>
+<footer>
+  <button class="btn" id="btnCon">Консоль</button>
+  <button class="btn" id="btnInst" disabled>Установить</button>
+</footer>
+<div id="kbOverlay" hidden>
+  <div id="kbDialog">
+    <div id="kbTitle">Keybox</div>
+    <div id="kbMeta"></div>
+    <div class="kb-lbl">Куда сохранить</div>
+    <label class="kb-dest on"><input type="radio" name="kbDest" value="ts" checked><span><b>Tricky Store</b><i>/data/adb/tricky_store/keybox.xml</i></span></label>
+    <label class="kb-dest"><input type="radio" name="kbDest" value="dl"><span><b>Папка «Загрузки»</b><i id="kbDlPath">/sdcard/Download/keybox.xml</i></span></label>
+    <label class="kb-dest"><input type="radio" name="kbDest" value="custom"><span><b>Свой путь</b><i>полный путь к файлу .xml</i></span></label>
+    <input id="kbCustom" type="text" spellcheck="false" autocomplete="off" value="/data/adb/keybox.xml" disabled>
+    <label class="kb-chk"><input id="kbBackup" type="checkbox" checked>Сохранить резервную копию существующего файла (.bak)</label>
+    <div id="kbErr" hidden></div>
+    <div class="kb-btns"><button id="kbCancel">Отмена</button><button id="kbSave">Сохранить</button></div>
+  </div>
+</div>
+<div id="toast"></div>
+<script>
+(function () {
+  'use strict';
+
+  var MOD = '/data/adb/modules/playintegrityfix';
+  var SCRIPT = MOD + '/autopif4.sh';
+  var LOG = '/data/local/tmp/pif_webui.log';
+  var CONF = '/data/adb/autopif4_device.conf';
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---------- bridge to the WebUI host (KernelSU-compatible ksu.exec) ---------- */
+
+  var demo = false;
+  if (typeof window.ksu === 'undefined') { window.ksu = makeMock(); demo = true; $('demo').style.display = 'block'; }
+
+  var cbCount = 0;
+  function sh(cmd) {
+    return new Promise(function (resolve, reject) {
+      var name = 'pifcb_' + Date.now() + '_' + (cbCount++);
+      window[name] = function (errno, stdout, stderr) {
+        delete window[name];
+        resolve({ errno: errno, stdout: stdout || '', stderr: stderr || '' });
+      };
+      try { window.ksu.exec(cmd, '{}', name); }
+      catch (e) { delete window[name]; reject(e); }
+    });
+  }
+
+  /* ---------- state ---------- */
+
+  var st = {
+    devices: [], selected: null, current: null, fp: '',
+    state: 'idle',            /* idle | busy | done | error */
+    loading: true, listError: '', consoleOpen: false
+  };
+  var listScroll = 0;
+
+  /* ---------- helpers ---------- */
+
+  function setLog(text) {
+    var con = $('con');
+    con.textContent = text;
+    if (st.consoleOpen) { $('conWrap').scrollTop = $('conWrap').scrollHeight; }
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3200);
+  }
+
+  function nameOf(code) {
+    for (var i = 0; i < st.devices.length; i++) { if (st.devices[i].code === code) { return st.devices[i].model; } }
+    return code;
+  }
+
+  /* run autopif4.sh in background, log -> LOG file, poll it until the exit marker shows up */
+  function runJob(args, done) {
+    var inner = '( unset ASH_STANDALONE; sh ' + SCRIPT + ' ' + args + ' ) > ' + LOG +
+                ' 2>&1; echo __PIF_EXIT__=$? >> ' + LOG;
+    var cmd = 'rm -f ' + LOG + '; : > ' + LOG + "; sh -c '" + inner + "' </dev/null >/dev/null 2>&1 &";
+    var started = Date.now(), finished = false;
+
+    function finish(rc, text) { if (!finished) { finished = true; done(rc, text); } }
+
+    function tick() {
+      if (finished) { return; }
+      sh('cat ' + LOG).then(function (r) {
+        var t = (r.stdout || '').replace(/\r/g, '');
+        var m = t.match(/__PIF_EXIT__=(\d+)/);
+        setLog('$ sh autopif4.sh ' + args + '\n' + t.replace(/__PIF_EXIT__=\d+\s*$/, ''));
+        if (m) { finish(parseInt(m[1], 10), t); return; }
+        if (Date.now() - started > 240000) { finish(124, t); return; }
+        setTimeout(tick, 600);
+      }, function (e) { setLog(String(e)); finish(126, ''); });
+    }
+
+    setLog('$ sh autopif4.sh ' + args + '\n');
+    sh(cmd).then(function () { setTimeout(tick, 400); },
+                 function (e) { setLog(String(e)); finish(125, ''); });
+  }
+
+  /* ---------- rendering ---------- */
+
+  function renderStatus() {
+    var cur = st.current ? (nameOf(st.current) + ' (' + st.current + ')') : '—';
+    $('cur').textContent = cur;
+    $('fp').textContent = st.fp || '';
+  }
+
+  function buildList() {
+    var list = $('list');
+    list.textContent = '';
+    if (st.loading) {
+      var l = document.createElement('div'); l.className = 'msg';
+      l.innerHTML = '<div class="big"><span class="spin"></span>Загрузка списка устройств…</div>' +
+                    '<div>Подробности — в «Консоли»</div>';
+      list.appendChild(l); return;
+    }
+    if (st.listError) {
+      var e = document.createElement('div'); e.className = 'msg';
+      var big = document.createElement('div'); big.className = 'big'; big.textContent = st.listError;
+      var b = document.createElement('button'); b.textContent = 'Повторить'; b.onclick = loadList;
+      e.appendChild(big); e.appendChild(b); list.appendChild(e); return;
+    }
+    st.devices.forEach(function (d) {
+      var it = document.createElement('div'); it.className = 'item'; it.setAttribute('data-code', d.code);
+      var txt = document.createElement('div'); txt.className = 'txt';
+      var n = document.createElement('div'); n.className = 'name'; n.textContent = d.model;
+      var c = document.createElement('div'); c.className = 'code'; c.textContent = d.code + '_beta';
+      txt.appendChild(n); txt.appendChild(c);
+      var bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = 'Текущее';
+      var tk = document.createElement('span'); tk.className = 'tick';
+      it.appendChild(txt); it.appendChild(bd); it.appendChild(tk);
+      it.onclick = function () { pick(d.code); };
+      list.appendChild(it);
+    });
+    markItems();
+  }
+
+  function markItems() {
+    var items = $('list').children;
+    for (var i = 0; i < items.length; i++) {
+      var code = items[i].getAttribute('data-code');
+      if (!code) { continue; }
+      items[i].classList.toggle('sel', code === st.selected);
+      items[i].classList.toggle('cur', code === st.current);
+    }
+  }
+
+  function renderButtons() {
+    var bi = $('btnInst'), bc = $('btnCon');
+    bi.className = 'btn';
+    if (st.state === 'busy') {
+      bi.innerHTML = '<span class="spin"></span>Установка…'; bi.disabled = true;
+    } else if (st.state === 'done') {
+      bi.textContent = 'Установлено ✓'; bi.classList.add('done'); bi.disabled = true;
+    } else if (st.state === 'error') {
+      bi.textContent = 'Ошибка — повторить'; bi.classList.add('err'); bi.disabled = false;
+    } else {
+      bi.textContent = 'Установить'; bi.disabled = !st.selected || st.loading;
+    }
+    bc.classList.toggle('on', st.consoleOpen);
+    $('btnRef').disabled = (st.state === 'busy' || st.loading);
+  }
+
+  function renderView() {
+    var lw = $('listWrap'), cw = $('conWrap');
+    if (st.consoleOpen) {
+      listScroll = lw.scrollTop;
+      lw.hidden = true; cw.hidden = false;
+      cw.scrollTop = cw.scrollHeight;
+    } else {
+      cw.hidden = true; lw.hidden = false;
+      lw.scrollTop = listScroll;
+    }
+  }
+
+  /* ---------- actions ---------- */
+
+  function pick(code) {
+    if (st.state === 'busy' || st.loading) { return; }
+    st.selected = code;
+    if (st.state === 'done' || st.state === 'error') { st.state = 'idle'; }
+    markItems(); renderButtons();
+  }
+
+  function install() {
+    if (!st.selected || st.state === 'busy' || st.loading) { return; }
+    var code = st.selected;
+    if (!/^[a-z0-9]+$/.test(code)) { return; }
+    st.state = 'busy'; renderButtons();
+    runJob('-d ' + code, function (rc) {
+      if (rc === 0) {
+        st.state = 'done'; st.current = code;
+        toast('Установлено: ' + nameOf(code));
+        refreshStatus();
+      } else {
+        st.state = 'error';
+        toast('Ошибка установки (код ' + rc + '). Откройте «Консоль»');
+      }
+      markItems(); renderStatus(); renderButtons();
+    });
+  }
+
+  function parseList(text) {
+    var out = [], re = /^PIFLIST\|([a-z0-9]+)\|(.*)$/gm, m;
+    while ((m = re.exec(text)) !== null) { out.push({ code: m[1], model: m[2].replace(/\s+$/, '') }); }
+    return out;
+  }
+
+  function loadList() {
+    if (st.state === 'busy') { return; }
+    st.loading = true; st.listError = ''; st.selected = null; st.state = 'idle';
+    buildList(); renderButtons();
+    var check = 'grep -q LIST_ONLY ' + SCRIPT + ' && grep -q SAVE_PIN ' + SCRIPT + ' && echo PIF_OK';
+    sh(check).then(function (r) {
+      if (r.stdout.indexOf('PIF_OK') < 0) {
+        st.loading = false;
+        st.listError = 'autopif4.sh не пропатчен (нет опций -L / -d)';
+        buildList(); renderButtons(); return;
+      }
+      runJob('-L', function (rc, text) {
+        var devs = parseList(text);
+        st.loading = false;
+        if (!devs.length) {
+          st.listError = (rc === 0 ? 'Список устройств пуст' : 'Не удалось получить список (код ' + rc + ')');
+        } else { st.devices = devs; }
+        buildList(); renderStatus(); renderButtons();
+      });
+    }, function (e) {
+      st.loading = false; st.listError = 'Нет доступа к root-оболочке: ' + e;
+      buildList(); renderButtons();
+    });
+  }
+
+  function refreshStatus() {
+    var cmd = 'cat ' + CONF + ' 2>/dev/null | head -n1; echo "|"; ' +
+              "grep -h '^FINGERPRINT=' " + MOD + '/custom.pif.prop ' + MOD + '/pif.prop 2>/dev/null | head -n1';
+    sh(cmd).then(function (r) {
+      var parts = r.stdout.replace(/\r/g, '').split('|');
+      var code = (parts[0] || '').replace(/\s+/g, '');
+      var fp = (parts[1] || '').replace(/^\s*FINGERPRINT=/, '').replace(/\s+$/, '');
+      st.current = code || st.current; st.fp = fp;
+      markItems(); renderStatus();
+    }, function () {});
+  }
+
+  /* ---------- wiring ---------- */
+
+  $('btnInst').onclick = install;
+  $('btnRef').onclick = loadList;
+  $('btnCon').onclick = function () {
+    st.consoleOpen = !st.consoleOpen;
+    renderView(); renderButtons();
+  };
+
+  buildList(); renderButtons(); renderStatus(); renderView();
+  refreshStatus();
+  loadList();
+
+  /* ---------- demo / preview backend (only used when ksu is missing) ---------- */
+
+  function makeMock() {
+    var log = '', cur = 'bluejay', fp = 'google/bluejay_beta/bluejay:CANARY/DEMO.000000.000/0000000:user/release-keys';
+    var devs = [['bluejay','Pixel 6a'],['panther','Pixel 7'],['cheetah','Pixel 7 Pro'],['lynx','Pixel 7a'],
+      ['tangorpro','Pixel Tablet'],['felix','Pixel Fold'],['shiba','Pixel 8'],['husky','Pixel 8 Pro'],
+      ['akita','Pixel 8a'],['tokay','Pixel 9'],['caiman','Pixel 9 Pro'],['komodo','Pixel 9 Pro XL'],
+      ['comet','Pixel 9 Pro Fold'],['tegu','Pixel 9a'],['frankel','Pixel 10'],['blazer','Pixel 10 Pro']];
+    function add(ms, line) { setTimeout(function () { log += line + '\n'; }, ms); }
+    return {
+      exec: function (cmd, opts, name) {
+        var out = '';
+        if (cmd.indexOf('grep -q LIST_ONLY') === 0) { out = 'PIF_OK\n'; }
+        else if (cmd.indexOf('cat ' + LOG) === 0) { out = log; }
+        else if (cmd.indexOf('cat ' + CONF) === 0) { out = cur + '\n|\nFINGERPRINT=' + fp + '\n'; }
+        else if (cmd.indexOf("sh -c '") >= 0) {
+          log = '';
+          var m = cmd.match(/autopif4\.sh (-\S+)(?: (\w+))?/);
+          if (m && m[1] === '-L') {
+            add(200, '- Crawling Android Developers for latest Pixel Beta device list ...');
+            add(900, String(devs.length));
+            devs.forEach(function (d) { add(1000, 'PIFLIST|' + d[0] + '|' + d[1]); });
+            add(1100, '__PIF_EXIT__=0');
+          } else if (m && m[1] === '-d') {
+            var c = m[2];
+            add(200, '- Selecting Pixel Beta device ...');
+            add(700, 'Saved device selection to /data/adb/autopif4_device.conf');
+            add(1200, '- Crawling Android Flash Tool for latest Pixel Canary build info ...');
+            add(2000, 'Android 17');
+            add(2600, '- Dumping values to minimal pif.prop ...');
+            add(3000, 'DEVICE=' + c);
+            add(3300, '- Installing new prop ...');
+            setTimeout(function () { cur = c; fp = 'google/' + c + '_beta/' + c + ':CANARY/DEMO.000000.000/0000000:user/release-keys'; }, 3300);
+            add(3500, '__PIF_EXIT__=0');
+          }
+        }
+        setTimeout(function () { window[name](0, out, ''); }, 30);
+      }
+    };
+  }
+
+  /* ================= KEYBOX_TAB_V7 ================= */
+  var KB_BASE = 'https://keybox.kowx712.cc';
+  var EV_BASE = 'https://evoker.qzz.io';
+  var KB_TMP_EV = '/data/local/tmp/pif_ev_keys.json';
+  var KB_TMP_XML = '/data/local/tmp/pif_kb_keybox.xml';
+  var KB_TMP_B64 = '/data/local/tmp/pif_kb_b64.txt';
+  var KB_FIND_BB = 'B=""; for b in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do [ -x "$b" ] && B="$b" && break; done; BB=""; [ -n "$B" ] && BB="$B "; ';
+  var KB_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36';
+  var KB_MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+  var kb = { tab: 'dev', src: null, evItems: [], loading: false, error: '', validFirst: true, busy: false, pick: null, pendingUrl: null, dlName: null };
+  var kbFr = { ready: false, hs: null };
+
+  function kbEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function kbDate(iso) {
+    if (!iso) { return '—'; }
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return '—'; }
+    return d.getDate() + ' ' + KB_MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+  }
+  function kbDays(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return ''; }
+    var n = Math.ceil((d.getTime() - Date.now()) / 86400000);
+    if (n > 0) { return 'через ' + n + ' дн.'; }
+    if (n === 0) { return 'сегодня'; }
+    return 'истёк';
+  }
+  function kbFetch(url, opts) {
+    return new Promise(function (res, rej) {
+      var t = setTimeout(function () { rej(new Error('timeout')); }, 20000);
+      fetch(url, opts || {}).then(function (r) {
+        clearTimeout(t);
+        if (!r.ok) { rej(new Error('HTTP ' + r.status)); return; }
+        res(r);
+      }, function (e) { clearTimeout(t); rej(e); });
+    });
+  }
+  function kbWget(url, out) {
+    return KB_FIND_BB + "${BB}wget -q -T 25 --no-check-certificate --header='User-Agent: " + KB_UA + "' -O '" + out + "' '" + url + "'";
+  }
+
+  var kbRenderButtonsOrig = renderButtons;
+  renderButtons = function () {
+    kbRenderButtonsOrig();
+    if (kb.tab === 'key') { $('btnRef').disabled = kb.loading || kb.busy; }
+  };
+
+  function kbSetTab(t) {
+    kb.tab = t;
+    $('tabDev').classList.toggle('on', t === 'dev');
+    $('tabKey').classList.toggle('on', t === 'key');
+    var key = t === 'key';
+    document.querySelector('.status').style.display = key ? 'none' : '';
+    document.querySelector('footer').style.display = key ? 'none' : '';
+    var sub = document.querySelector('header .sub');
+    if (!key) {
+      kb.src = null;
+      $('kbSrc').hidden = true; $('keyWrap').hidden = true; $('keyFrameWrap').hidden = true;
+      if (sub) { sub.textContent = 'Выберите устройство и нажмите «Установить»'; }
+      renderView(); renderButtons(); return;
+    }
+    $('listWrap').hidden = true; $('conWrap').hidden = true;
+    kb.src = null;
+    $('kbSrc').hidden = false; $('keyWrap').hidden = true; $('keyFrameWrap').hidden = true;
+    if (sub) { sub.textContent = 'Выберите источник keybox'; }
+    renderButtons();
+  }
+  function kbPickSrc(s) {
+    kb.src = s;
+    $('kbSrc').hidden = true;
+    var sub = document.querySelector('header .sub');
+    if (sub) { sub.textContent = 'Нажмите карточку keybox — откроется диалог сохранения'; }
+    if (s === 'takr') {
+      $('keyWrap').hidden = true; $('keyFrameWrap').hidden = false;
+      kbFrameEnsure();
+    } else {
+      $('keyFrameWrap').hidden = true; $('keyWrap').hidden = false;
+      if (!kb.evItems.length && !kb.loading && !kb.error) { kbEvLoad(); }
+    }
+    renderButtons();
+  }
+
+  /* ---- источник 1: нативная страница сайта (iframe + handshake) ---- */
+  function kbFrameEnsure() {
+    var f = $('keyFrame');
+    if (!f.src) { f.src = KB_BASE + '/ru'; }
+    if (!kbFr.hs) {
+      var send = function () { try { f.contentWindow.postMessage({ type: 'handshake' }, KB_BASE); } catch (e) {} };
+      send();
+      kbFr.hs = setInterval(send, 500);
+    }
+  }
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== KB_BASE) { return; }
+    var m = ev.data || {};
+    if (m.type === 'handshake_ack') {
+      kbFr.ready = true;
+      if (kbFr.hs) { clearInterval(kbFr.hs); kbFr.hs = null; }
+      return;
+    }
+    if (m.type === 'download' && m.url) { kbOpenUrl(m.url); }
+    else if (m.type === 'error') { toast('Сайт не смог выдать keybox (' + (m.error || '?') + ')'); }
+  });
+  function kbOpenUrl(u) {
+    if (kb.busy) { return; }
+    kb.pendingUrl = (u.indexOf('/') === 0) ? KB_BASE + u : u;
+    kb.dlName = 'keybox.xml';
+    kb.pick = { id: 0 };
+    $('kbTitle').textContent = 'Keybox';
+    $('kbMeta').innerHTML = '<div class="kdates">Одноразовая ссылка получена с сайта. Выберите, куда сохранить файл.</div>';
+    $('kbDlPath').textContent = '/sdcard/Download/keybox.xml';
+    kbDialogOpen();
+  }
+
+  /* ---- источник 2: парсинг evoker.qzz.io ---- */
+  function kbEvLoad() {
+    if (kb.loading || kb.busy) { return; }
+    kb.loading = true; kb.error = ''; kbEvRender(); renderButtons();
+    kbFetch(EV_BASE + '/keys.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(kbEvGot, function () {
+      sh(kbWget(EV_BASE + '/keys.json', KB_TMP_EV)).then(function (r) {
+        if (r.errno !== 0) { throw new Error(r.stderr || ('wget exit ' + r.errno)); }
+        return sh('cat ' + KB_TMP_EV);
+      }).then(function (r) { kbEvGot(JSON.parse(r.stdout)); }, function (e) {
+        kb.loading = false; kb.error = 'Не удалось загрузить список: ' + e;
+        kbEvRender(); renderButtons();
+      });
+    });
+  }
+  function kbEvGot(arr) {
+    kb.evItems = Array.isArray(arr) ? arr : [];
+    kb.loading = false; kb.error = '';
+    kbEvRender(); renderButtons();
+  }
+  function kbEvRank(s) { var r = { strong: 0, 'soft-banned': 1, basic: 2, community: 3, banned: 4, revoked: 5, expired: 6 }; return r[s] === undefined ? 7 : r[s]; }
+  function kbEvLabel(s) { var m = { strong: 'STRONG', 'soft-banned': 'SOFT-BANNED', basic: 'BASIC', community: 'COMMUNITY', banned: 'BANNED', revoked: 'REVOKED', expired: 'EXPIRED' }; return m[s] || String(s || '?').toUpperCase(); }
+  function kbEvClass(s) { return s === 'strong' ? 'kb-ok' : (s === 'revoked' || s === 'banned') ? 'kb-bad' : 'kb-warn'; }
+  function kbEvBadges(e) {
+    var h = '<span class="kb-pill ' + kbEvClass(e.status) + '">' + kbEsc(kbEvLabel(e.status)) + '</span>';
+    h += '<span class="kb-pill">' + ((e.root && e.root.kind === 'rkp') ? 'RKP' : 'HW') + '</span>';
+    h += '<span class="kb-pill">' + kbEsc((e.serials && e.serials.length) || '?') + '</span>';
+    if (e.dots) { h += '<span class="kb-pill">' + kbEsc(e.dots) + '</span>'; }
+    if (e.crl_reason) { h += '<span class="kb-pill kb-bad">' + kbEsc(e.crl_reason) + '</span>'; }
+    return h;
+  }
+  function kbEvRender() {
+    var box = $('keyList');
+    box.textContent = '';
+    $('kbCount').textContent = kb.evItems.length ? (kb.evItems.length + ' шт.') : '';
+    $('kbSort').classList.toggle('on', kb.validFirst);
+    if (kb.loading) {
+      box.innerHTML = '<div class="msg"><div class="big"><span class="spin"></span>Загрузка списка keybox…</div><div>Источник: evoker.qzz.io</div></div>';
+      return;
+    }
+    if (kb.error) {
+      var er = document.createElement('div'); er.className = 'msg';
+      var b = document.createElement('div'); b.className = 'big'; b.textContent = kb.error;
+      var bt = document.createElement('button'); bt.textContent = 'Повторить'; bt.onclick = kbEvLoad;
+      er.appendChild(b); er.appendChild(bt); box.appendChild(er); return;
+    }
+    if (!kb.evItems.length) { box.innerHTML = '<div class="msg"><div class="big">Список пуст</div></div>'; return; }
+    var items = kb.evItems.slice().sort(function (a, b) {
+      if (kb.validFirst) { var ra = kbEvRank(a.status), rb = kbEvRank(b.status); if (ra !== rb) { return ra - rb; } }
+      return new Date(b.updated_at) - new Date(a.updated_at);
+    });
+    var latestSeen = false;
+    items.forEach(function (e) {
+      var isLatest = false;
+      if (!latestSeen && e.status === 'strong') { isLatest = true; latestSeen = true; }
+      var card = document.createElement('div'); card.className = 'kitem';
+      card.innerHTML = '<div class="kname">' + kbEsc(e.filename) + (isLatest ? ' <span class="kb-pill kb-ok">latest</span>' : '') + '</div>' +
+        '<div class="kbadges">' + kbEvBadges(e) + '</div>' +
+        '<div class="kdates">Опубликован: ' + kbDate(e.updated_at) + '<br>Истекает: ' + kbDate(e.expires_at) + ' (' + kbDays(e.expires_at) + ')</div>' +
+        '<div class="kb-sha">SHA-256 ' + kbEsc(String(e.sha256_xml || '').slice(0, 16)) + '… · ' + Math.round((e.xml_bytes || 0) / 1024) + ' KB</div>';
+      card.onclick = function () { kbOpenEv(e); };
+      box.appendChild(card);
+    });
+  }
+  function kbOpenEv(e) {
+    if (kb.busy) { return; }
+    kb.pick = { id: 0 };
+    kb.dlName = e.filename || 'keybox.xml';
+    kb.pendingUrl = EV_BASE + '/' + String(e.file || '').replace(/^\//, '');
+    $('kbTitle').textContent = e.filename || 'keybox';
+    $('kbMeta').innerHTML = '<div class="kbadges">' + kbEvBadges(e) + '</div>' +
+      '<div class="kdates">Опубликован: ' + kbDate(e.updated_at) + ' · Истекает: ' + kbDate(e.expires_at) + ' (' + kbDays(e.expires_at) + ')</div>' +
+      '<div class="kb-sha">SHA-256 ' + kbEsc(e.sha256_xml || '') + '</div>';
+    $('kbDlPath').textContent = '/sdcard/Download/' + kb.dlName;
+    kbDialogOpen();
+  }
+
+  /* ---- диалог сохранения и тихая запись ---- */
+  function kbDialogOpen() {
+    $('kbErr').hidden = true; $('kbErr').textContent = '';
+    $('kbSave').disabled = false; $('kbSave').textContent = 'Сохранить';
+    $('kbOverlay').hidden = false;
+    kbSyncCustom();
+  }
+  function kbDestPath() {
+    var v = document.querySelector('input[name="kbDest"]:checked').value;
+    if (v === 'ts') { return '/data/adb/tricky_store/keybox.xml'; }
+    if (v === 'dl') { return '/sdcard/Download/' + (kb.dlName || 'keybox.xml'); }
+    return $('kbCustom').value.replace(/^\s+/, '').replace(/\s+$/, '');
+  }
+  function kbSyncCustom() {
+    var rs = document.querySelectorAll('input[name="kbDest"]');
+    for (var i = 0; i < rs.length; i++) {
+      var lab = rs[i].closest('label');
+      if (lab) { lab.classList.toggle('on', rs[i].checked); }
+    }
+    $('kbCustom').disabled = document.querySelector('input[name="kbDest"]:checked').value !== 'custom';
+  }
+  function kbClose() { if (!kb.busy) { $('kbOverlay').hidden = true; kb.pick = null; kb.pendingUrl = null; } }
+  function kbFail(msg) {
+    kb.busy = false;
+    $('kbSave').disabled = false; $('kbSave').textContent = 'Сохранить';
+    $('kbErr').textContent = msg; $('kbErr').hidden = false;
+    renderButtons();
+  }
+  function kbB64(s) {
+    var bytes = new TextEncoder().encode(s), bin = '';
+    for (var i = 0; i < bytes.length; i++) { bin += String.fromCharCode(bytes[i]); }
+    return btoa(bin);
+  }
+  function kbWrite(dest, text, backup) {
+    var chunks = kbB64(text).match(/[\s\S]{1,3000}/g) || [];
+    var p = sh(': > ' + KB_TMP_B64);
+    chunks.forEach(function (c) {
+      p = p.then(function () { return sh("printf '%s' '" + c + "' >> " + KB_TMP_B64); });
+    });
+    var dir = dest.replace(/\/[^\/]*$/, '');
+    var fin = KB_FIND_BB + "mkdir -p '" + dir + "' || exit 1; " +
+      (backup ? "if [ -f '" + dest + "' ]; then cp -f '" + dest + "' '" + dest + ".bak' || exit 1; fi; " : '') +
+      '${BB}base64 -d ' + KB_TMP_B64 + " > '" + dest + "' || exit 1; " +
+      (dest.indexOf('/data/') === 0 ? "chmod 600 '" + dest + "'; " : '') +
+      'rm -f ' + KB_TMP_XML + ' ' + KB_TMP_B64 + '; ' +
+      'echo KB_SAVE_OK';
+    return p.then(function () { return sh(fin); }).then(function (r) {
+      if ((r.stdout || '').indexOf('KB_SAVE_OK') < 0) { throw new Error(r.stderr || 'ошибка записи файла'); }
+    });
+  }
+  function kbSave() {
+    if (kb.busy || !kb.pendingUrl) { return; }
+    var dest = kbDestPath();
+    if (!/^\/.+\/[^\/]+$/.test(dest) || dest.indexOf("'") >= 0) { kbFail('Некорректный путь: ' + dest); return; }
+    var backup = $('kbBackup').checked, u = kb.pendingUrl;
+    kb.busy = true; $('kbSave').disabled = true; $('kbSave').innerHTML = '<span class="spin"></span>Сохранение…';
+    $('kbErr').hidden = true; renderButtons();
+    kbFetch(u).then(function (r) { return r.text(); }, function () {
+      return sh(kbWget(u, KB_TMP_XML)).then(function (r) {
+        if (r.errno !== 0) { throw new Error(r.stderr || ('wget exit ' + r.errno)); }
+        return sh('cat ' + KB_TMP_XML);
+      }).then(function (r) { return r.stdout; });
+    }).then(function (text) {
+      text = String(text || '').replace(/^\s+/, '');
+      if (/^PD94bWwg/.test(text) || (/^[A-Za-z0-9+/=\r\n]+$/.test(text) && text.length > 500)) {
+        var bin = atob(text.replace(/\s/g, ''));
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+        text = new TextDecoder('utf-8').decode(bytes);
+      }
+      if (!/<AndroidAttestation|<keybox|<\?xml/i.test(text)) { throw new Error('получен не XML keybox'); }
+      return kbWrite(dest, text, backup);
+    }).then(function () {
+      kb.busy = false; kb.pendingUrl = null; $('kbOverlay').hidden = true; kb.pick = null;
+      toast('Keybox сохранён: ' + dest);
+      renderButtons();
+    }, function (e) { kbFail('Не удалось сохранить: ' + e); });
+  }
+
+  /* ---- wiring KEYBOX ---- */
+  $('tabDev').onclick = function () { kbSetTab('dev'); };
+  $('tabKey').onclick = function () { kbSetTab('key'); };
+  $('kbSrcTakr').onclick = function () { kbPickSrc('takr'); };
+  $('kbSrcEvoker').onclick = function () { kbPickSrc('evoker'); };
+  $('kbBack').onclick = function () { kbSetTab('key'); };
+  $('kbBackFrame').onclick = function () { kbSetTab('key'); };
+  $('kbSort').onclick = function () { kb.validFirst = !kb.validFirst; kbEvRender(); };
+  $('btnRef').onclick = function () {
+    if (kb.tab !== 'key') { loadList(); return; }
+    if (kb.src === 'evoker') { kbEvLoad(); }
+    else if (kb.src === 'takr') { var f = $('keyFrame'); f.src = f.src; }
+  };
+  $('kbCancel').onclick = kbClose;
+  $('kbSave').onclick = kbSave;
+  $('kbOverlay').onclick = function (e) { if (e.target === $('kbOverlay')) { kbClose(); } };
+  var kbRadios = document.querySelectorAll('input[name="kbDest"]');
+  for (var kbI = 0; kbI < kbRadios.length; kbI++) { kbRadios[kbI].onchange = kbSyncCustom; }
+  kbSyncCustom();
+  kbSetTab('dev');
+
+  /* ---- demo: эмуляция root-команд keybox ---- */
+  if (demo && window.ksu && window.ksu.exec) {
+    var kbMockPrev = window.ksu.exec;
+    window.ksu.exec = function (cmd, opts, name) {
+      var out = null;
+      if (cmd.indexOf('cat ' + KB_TMP_EV) === 0) { out = '[{"sha256_xml":"7e7a30c64ca39da3e2821a0159b94f3074241f727fadf8250b03f613f5bfc5a0","file":"keys/7e7a30c64ca39da3.xml","filename":"evokerrkey57.xml","xml_bytes":4710,"updated_at":"2026-11-24T04:15:33Z","expires_at":"2026-12-04T10:54:20Z","root":{"kind":"rkp"},"serials":["a","b","c","d"],"status":"strong","dots":"🟢🟢","crl_revoked":false,"crl_reason":null},{"sha256_xml":"98755f6bb32dff6259e81b975d5a578c3a480749745279ce5d55478310b2ab08","file":"keys/98755f6bb32dff62.xml","filename":"evokerrkey56.xml","xml_bytes":4613,"updated_at":"2026-11-21T10:26:56Z","expires_at":"2026-12-01T02:19:13Z","root":{"kind":"rkp"},"serials":["a","b","c","d"],"status":"revoked","dots":"🔴🔴","crl_revoked":true,"crl_reason":"KEY_COMPROMISE"}]'; }
+      else if (cmd.indexOf('cat ' + KB_TMP_XML) === 0) { out = '<?xml version="1.0"?><AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes><Keybox DeviceID="demo"><!-- demo --></Keybox></AndroidAttestation>'; }
+      else if (cmd.indexOf('KB_SAVE_OK') >= 0) { out = 'KB_SAVE_OK\n'; }
+      else if (cmd.indexOf('evoker.qzz.io') >= 0 || cmd.indexOf('keybox.kowx712.cc') >= 0 || cmd.indexOf(KB_TMP_B64) >= 0) { out = ''; }
+      if (out !== null) { setTimeout(function () { window[name](0, out, ''); }, 30); return; }
+      kbMockPrev(cmd, opts, name);
+    };
+  }
+})();
+</script>
+</body>
+</html>
