@@ -1,0 +1,135 @@
+name: Build Blue black startup APK
+on:
+  push:
+    branches:
+      - blue-dark-theme-build
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Android packaging tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y aapt apksigner zipalign
+          curl -fL https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar -o /tmp/apktool.jar
+          printf '#!/bin/sh\nexec java -jar /tmp/apktool.jar "$@"\n' | sudo tee /usr/local/bin/apktool >/dev/null
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
+          apksigner version
+
+      - name: Patch only launcher startup theme
+        run: |
+          set -euo pipefail
+          test -s Blue.apk
+          apktool d -f -s Blue.apk -o decoded
+
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          ANDROID = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ANDROID)
+
+          manifest_path = Path("decoded/AndroidManifest.xml")
+          manifest_tree = ET.parse(manifest_path)
+          manifest = manifest_tree.getroot()
+          app = manifest.find("application")
+          if app is None:
+              raise SystemExit("ERROR: AndroidManifest has no application element")
+
+          launcher = None
+          for activity in list(app.findall("activity")) + list(app.findall("activity-alias")):
+              for intent_filter in activity.findall("intent-filter"):
+                  actions = {
+                      item.get(f"{{{ANDROID}}}name")
+                      for item in intent_filter.findall("action")
+                  }
+                  categories = {
+                      item.get(f"{{{ANDROID}}}name")
+                      for item in intent_filter.findall("category")
+                  }
+                  if (
+                      "android.intent.action.MAIN" in actions
+                      and "android.intent.category.LAUNCHER" in categories
+                  ):
+                      launcher = activity
+                      break
+              if launcher is not None:
+                  break
+
+          if launcher is None:
+              raise SystemExit("ERROR: MAIN/LAUNCHER activity not found")
+
+          theme_name = "BlueBlackLaunchTheme2026"
+          theme_ref = f"@style/{theme_name}"
+          launcher.set(f"{{{ANDROID}}}theme", theme_ref)
+
+          styles_path = Path("decoded/res/values/styles.xml")
+          if not styles_path.exists():
+              raise SystemExit(f"ERROR: styles file not found: {styles_path}")
+
+          styles_tree = ET.parse(styles_path)
+          resources = styles_tree.getroot()
+          if any(style.get("name") == theme_name for style in resources.findall("style")):
+              raise SystemExit(f"ERROR: style already exists: {theme_name}")
+
+          style = ET.SubElement(resources, "style", {
+              "name": theme_name,
+              "parent": "@style/AppTheme",
+          })
+
+          def add_item(name, value):
+              item = ET.SubElement(style, "item", {"name": name})
+              item.text = value
+
+          add_item("android:windowBackground", "@android:color/black")
+          add_item("android:windowSplashScreenBackground", "@android:color/black")
+          add_item("android:statusBarColor", "@android:color/black")
+          add_item("android:navigationBarColor", "@android:color/black")
+          add_item("android:windowLightStatusBar", "false")
+          add_item("android:windowLightNavigationBar", "false")
+
+          ET.indent(manifest_tree, space="    ")
+          manifest_tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          ET.indent(styles_tree, space="    ")
+          styles_tree.write(styles_path, encoding="utf-8", xml_declaration=True)
+
+          activity_name = launcher.get(f"{{{ANDROID}}}name") or launcher.get(f"{{{ANDROID}}}targetActivity")
+          print("Patched launcher:", activity_name)
+          print("Launcher-only theme:", theme_ref)
+          print("Application theme unchanged:", app.get(f"{{{ANDROID}}}theme"))
+          PY
+
+          grep -nE 'BlueBlackLaunchTheme2026|AppTheme' decoded/AndroidManifest.xml decoded/res/values/styles.xml
+          aapt dump badging Blue.apk | head -8
+
+      - name: Rebuild, align, sign and verify APK
+        run: |
+          set -euo pipefail
+          apktool b decoded -o Blue-black-splash-unsigned.apk
+          zipalign -f -p 4 Blue-black-splash-unsigned.apk Blue-black-splash-aligned.apk
+          keytool -genkeypair -noprompt \
+            -keystore blue-patch-key.jks \
+            -storepass android -keypass android \
+            -alias bluepatch -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Blue Light Filter black startup patch"
+          apksigner sign \
+            --ks blue-patch-key.jks --ks-key-alias bluepatch \
+            --ks-pass pass:android --key-pass pass:android \
+            --out Blue-black-splash.apk Blue-black-splash-aligned.apk
+          apksigner verify --verbose --print-certs Blue-black-splash.apk
+          echo "=== SHA-256 ==="
+          sha256sum Blue-black-splash.apk
+          echo "=== APK package ==="
+          aapt dump badging Blue-black-splash.apk | head -8
+          echo "=== APK file ==="
+          ls -lh Blue-black-splash.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blue-black-splash-APK
+          path: Blue-black-splash.apk
+          retention-days: 7
