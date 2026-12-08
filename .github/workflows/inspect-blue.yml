@@ -40,9 +40,18 @@ jobs:
             echo "=== Dark/night resource directories ==="
             find decoded/res -maxdepth 1 -type d -iname '*night*' -o -iname '*dark*' | sort
           } > inspect/summary.txt
-          mkdir -p inspect/resources
+          mkdir -p inspect/resources inspect/all-res
           cp -a decoded/res/values* inspect/resources/ 2>/dev/null || true
-          find inspect -type f -maxdepth 4 -print
+          while IFS= read -r -d '' file; do
+            rel="${file#decoded/res/}"
+            mkdir -p "inspect/all-res/$(dirname "$rel")"
+            cp "$file" "inspect/all-res/$rel"
+          done < <(find decoded/res -type f -name '*.xml' -print0)
+          {
+            echo "=== Layouts and direct color/background references ==="
+            grep -RniE 'android:background|android:textColor|app:backgroundTint|android:backgroundTint|@color/' decoded/res/layout* 2>/dev/null || true
+          } >> inspect/summary.txt
+          find inspect -type f -maxdepth 6 -print
       - uses: actions/upload-artifact@v4
         with:
           name: Blue-theme-inspection
