@@ -1,0 +1,50 @@
+name: Inspect Blue APK themes
+on:
+  push:
+    branches:
+      - blue-dark-theme-build
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Android packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aapt
+          curl -fL https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar -o /tmp/apktool.jar
+          printf '#!/bin/sh\nexec java -jar /tmp/apktool.jar "$@"\n' | sudo tee /usr/local/bin/apktool >/dev/null
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
+      - name: Decode Blue.apk and collect theme resources
+        run: |
+          set -euo pipefail
+          mkdir -p inspect
+          aapt dump badging Blue.apk > inspect/badging.txt
+          aapt dump xmltree Blue.apk AndroidManifest.xml > inspect/manifest-tree.txt
+          apktool d -f Blue.apk -o decoded
+          cp decoded/AndroidManifest.xml inspect/AndroidManifest.xml
+          {
+            echo "=== APK identity and SDK ==="
+            head -8 inspect/badging.txt
+            echo
+            echo "=== Manifest application/activity themes ==="
+            grep -nE '(<application|<activity|android:theme|android:name|MAIN|LAUNCHER)' inspect/AndroidManifest.xml || true
+            echo
+            echo "=== Resource value files ==="
+            find decoded/res -maxdepth 2 -type f \( -path '*/values*/*' \) | sort
+            echo
+            echo "=== Theme/style definitions and window colors ==="
+            grep -RniE '<style|<item name="(android:)?(windowBackground|colorPrimary|colorPrimaryDark|colorAccent|statusBarColor|navigationBarColor|windowLightStatusBar|windowSplashScreenBackground)|@color/' decoded/res/values* 2>/dev/null || true
+            echo
+            echo "=== Dark/night resource directories ==="
+            find decoded/res -maxdepth 1 -type d -iname '*night*' -o -iname '*dark*' | sort
+          } > inspect/summary.txt
+          mkdir -p inspect/resources
+          cp -a decoded/res/values* inspect/resources/ 2>/dev/null || true
+          find inspect -type f -maxdepth 4 -print
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blue-theme-inspection
+          path: inspect
+          retention-days: 7
